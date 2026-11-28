@@ -1101,9 +1101,9 @@ def _status_phase_pending() -> bool:
 
 
 def _weekend() -> bool:
-    """Sâmbăta și duminica nu rulează monitorizarea ProMonitor — ProWatch poate lua mai mult din TMview."""
-    from zoneinfo import ZoneInfo
-    return datetime.now(ZoneInfo("Europe/Bucharest")).weekday() >= 5
+    """Ritmul dublu de weekend e oprit (28.11.2026, cererea userului): TMview/Imperva bloca serverul des
+    (412 erori de conexiune într-o seară), iar verificarea mergea mai încet decât în ritm normal."""
+    return False
 
 
 def _tmview_backoff(hours: float = 0.25) -> None:
