@@ -431,6 +431,9 @@ def _thumb(page, img) -> Optional[bytes]:
 RE_ANY_APP = re.compile(r"\bM\s?(\d{4})\s?(\d{5})\b")
 # Anexele de la sfârșitul buletinului (liste lungi de produse): „Anexa M 2024 10268” + „Clasa 2: …”.
 # Fișa mărcii are atunci în (511) doar „2. Conform Anexa M 2024 10268 pdf publicat in bopi…”.
+# Pagina de ERATĂ (BOPI 08.10.2024, ultima pagină: „Referitor la cererea de marcă nr. M 2024 08613 … conform
+# reproducerii grafice”): logo-ul de acolo e al mărcii din erată, nu al ultimei fișe citite.
+RE_ERATA = re.compile(r"\bERAT[ĂA]\b|Referitor\s+la\s+(?:cererea\s+de\s+marc|marca)", re.I)
 RE_ANNEX = re.compile(r"(?m)^\s*Anexa\s+M\s*(\d{4})\s*(\d{4,6})\s*$")
 
 
@@ -628,7 +631,9 @@ def parse_pdf(path: str, kind: str, want_images: bool = True,
                 col = clean.crop(box, strict=False)
                 stream.append(_clean_lines(col.extract_text() or "", keep_short=True))
                 found = sorted(col.search(RE_APP.pattern, regex=True, case=False), key=lambda m: m["top"])
-                if want_images and col.images:
+                # Pe o pagină de erată fără fișe INID logo-ul nu e al ultimei mărci citite (S.O.S. ROMÂNIA
+                # primise logo-ul Bon Bonbon) — nu-l atribuim nimănui.
+                if want_images and col.images and not (n_inid == 0 and RE_ERATA.search(full)):
                     for img in col.images:
                         owner = None
                         for m in found:

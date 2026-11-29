@@ -1483,6 +1483,134 @@ def scan_reg_unread() -> None:
         scan111_job.update(running=False, current="")
 
 
+errata_job: Dict = {"running": False, "files_done": 0, "files_total": 0, "fixed": [], "current": ""}
+
+
+def scan_errata_images() -> None:
+    """O singură trecere (29.11.2026, S.O.S. ROMÂNIA M 2024 08989 cu logo-ul Bon Bonbon): paginile de ERATĂ
+    fără fișe INID dădeau logo-ul mărcii din erată ultimei mărci citite din buletin. Se caută paginile
+    de erată cu imagine, se refac decupajul și „ultima marcă” ca la citire, iar dacă marca are exact
+    acel logo, îl scoatem. Doar PDF-uri OSIM — fără TMview. Reluare după restart prin „errata:<url>”."""
+    import time as _t
+    import pdfplumber
+    from bopi_parser import RE_APP, RE_ERATA, WATERMARK, _thumb, compact_app
+    from db import MarkImageHQ
+    if errata_job["running"]:
+        return
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, "migration:errata-img-v1") is not None:
+            return
+    finally:
+        db.close()
+    errata_job["running"] = True
+
+    def same_img(a: bytes, b: bytes) -> bool:
+        if a == b:
+            return True
+        try:
+            import io
+            from PIL import Image, ImageChops, ImageStat
+            x, y = Image.open(io.BytesIO(a)).convert("RGB"), Image.open(io.BytesIO(b)).convert("RGB")
+            return x.size == y.size and sum(ImageStat.Stat(ImageChops.difference(x, y)).mean) / 3 < 4
+        except Exception:
+            return False
+
+    def last_app_before(pdf, i):
+        for j in range(i - 1, -1, -1):
+            pg = pdf.pages[j]
+            clean = pg.filter(lambda o: WATERMARK not in (o.get("fontname") or ""))
+            for box in ((pg.width / 2, 0, pg.width, pg.height), (0, 0, pg.width / 2, pg.height)):
+                found = sorted(clean.crop(box, strict=False).search(RE_APP.pattern, regex=True, case=False),
+                               key=lambda m: m["top"])
+                if found:
+                    return compact_app(found[-1]["groups"][0])
+        return None
+
+    try:
+        # Întâi buletinul cunoscut (BOPI 08.10.2024), apoi toate în ordine.
+        srcs = sorted([x for x in list_sources() if x["kind"] in ("daily", "admise", "monthly")],
+                      key=lambda x: (not x["url"].endswith("bopi08102024.pdf"),))
+        errata_job["files_total"] = len(srcs)
+        for src in srcs:
+            key = "errata:" + src["url"].split("#")[0]
+            db = SessionLocal()
+            try:
+                if db.get(SourceFile, key) is not None:
+                    errata_job["files_done"] += 1
+                    continue
+            finally:
+                db.close()
+            while job["running"]:
+                _t.sleep(60)
+            errata_job["current"] = src["label"]
+            path, hits = None, []
+            try:
+                path = _download(src["url"].split("#")[0])
+                if path:
+                    with pdfplumber.open(path) as pdf:
+                        for i, page in enumerate(pdf.pages):
+                            if not page.images:
+                                page.flush_cache()
+                                continue
+                            clean = page.filter(lambda o: WATERMARK not in (o.get("fontname") or ""))
+                            full = clean.extract_text() or ""
+                            if RE_APP.findall(full) or not RE_ERATA.search(full):
+                                page.flush_cache()
+                                continue
+                            owner = last_app_before(pdf, i)
+                            crops = []
+                            for box in ((0, 0, page.width / 2, page.height), (page.width / 2, 0, page.width, page.height)):
+                                for img in clean.crop(box, strict=False).images:
+                                    b = _thumb(page, img)
+                                    if b:
+                                        crops.append(b)
+                            if owner and crops:
+                                hits.append((owner, crops))
+                            page.flush_cache()
+                    db = SessionLocal()
+                    try:
+                        for owner, crops in hits:
+                            img = db.get(MarkImage, owner)
+                            m = db.get(Mark, owner)
+                            if img is None or m is None or not any(same_img(img.data, c) for c in crops):
+                                continue
+                            db.delete(img)
+                            hq = db.get(MarkImageHQ, owner)
+                            m.has_image = bool(hq is not None and hq.status == "ok" and hq.data)
+                            m.mark_type = ("Combinată" if m.has_image and m.name else
+                                           "Figurativă" if m.has_image else "Verbală")
+                            errata_job["fixed"].append(f"{owner} ({src['label']})")
+                            print(f"[ERATA] {owner}: logo din erata {src['label']} scos")
+                        db.merge(SourceFile(url=key, kind="errata", status="ok", label=f"{src['label']}: {len(hits)}"))
+                        db.commit()
+                    finally:
+                        db.close()
+                else:
+                    db = SessionLocal()
+                    try:
+                        db.merge(SourceFile(url=key, kind="errata", status="ok", label=f"{src['label']}: lipsă"))
+                        db.commit()
+                    finally:
+                        db.close()
+            except Exception as e:
+                print(f"[ERATA] {src['label']}: {type(e).__name__}: {e}")
+            finally:
+                if path and os.path.exists(path):
+                    os.remove(path)
+            errata_job["files_done"] += 1
+        db = SessionLocal()
+        try:
+            fx = errata_job["fixed"]
+            db.merge(SourceFile(url="migration:errata-img-v1", kind="migration", status="ok",
+                                label=f"logo-uri greșite din pagini de erată scoase: {len(fx)} {fx[:40]}"))
+            db.commit()
+        finally:
+            db.close()
+    finally:
+        errata_job.update(running=False, current="")
+
+
 def fix_stub_links() -> int:
     """Zilnic și la pornire (28.11.2026, ex. PROTECT MARK M 2014 04931 ↔ R134607): marca reînnoită / cedată păstrată pe
     nr. de marcă („R…”), al cărei tabel BOPI dă nr. de depozit, se unește cu marca originală când originalul n-are
