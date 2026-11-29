@@ -1486,6 +1486,15 @@ def scan_reg_unread() -> None:
 errata_job: Dict = {"running": False, "files_done": 0, "files_total": 0, "fixed": [], "current": ""}
 
 
+def _yield_tmview() -> None:
+    """Citirea PDF-urilor ține procesorul (același proces, un singur nucleu efectiv): cât rulează o tură
+    TMview (mărci expirate / stări / fișe), trecerea prin erate așteaptă — altfel tura mergea de ~20 de ori
+    mai încet (29.11.2026: 12 mărci în 40 de minute)."""
+    import time as _t
+    while exp_job.get("running") or old_job.get("running") or status_job.get("running"):
+        _t.sleep(10)
+
+
 def scan_errata_images() -> None:
     """O singură trecere (29.11.2026, S.O.S. ROMÂNIA M 2024 08989 cu logo-ul Bon Bonbon): paginile de ERATĂ
     fără fișe INID dădeau logo-ul mărcii din erată ultimei mărci citite din buletin. Se caută paginile
@@ -1546,6 +1555,7 @@ def scan_errata_images() -> None:
                 db.close()
             while job["running"]:
                 _t.sleep(60)
+            _yield_tmview()
             errata_job["current"] = src["label"]
             # Marcat „început” înainte de citire: dacă serverul cade pe acest buletin (memorie), la repornire
             # e sărit, nu reluat la nesfârșit (29.11.2026: BOPI 21.09.2023 repornea serverul în buclă).
@@ -1561,6 +1571,8 @@ def scan_errata_images() -> None:
                 if path:
                     with pdfplumber.open(path) as pdf:
                         for i, page in enumerate(pdf.pages):
+                            if i % 10 == 0:
+                                _yield_tmview()
                             if not page.images:
                                 page.flush_cache()
                                 continue
