@@ -455,6 +455,37 @@ def image(app_number: str, hq: int = 0, db: Session = Depends(get_db)):
                     headers={"Cache-Control": "public, max-age=" + ("604800" if h is not None else "3600")})
 
 
+@app.get("/api/image-info/{app_number}")
+def image_info(app_number: str, db: Session = Depends(get_db)):
+    """Diagnostic (doar citire): de unde vine logo-ul unei mărci — BOPI decupat / TMview original —
+    și ce alte mărci au exact aceeași imagine."""
+    import hashlib, io
+    from db import MarkImageHQ
+    out = {"app_number": app_number}
+    for key, row in (("bopi", db.get(MarkImage, app_number)), ("hq", db.get(MarkImageHQ, app_number))):
+        if row is None:
+            out[key] = None
+            continue
+        info = {"bytes": len(row.data or b""), "sha1": hashlib.sha1(row.data or b"").hexdigest()[:12]}
+        if key == "hq":
+            info.update(status=row.status, fetched_at=row.fetched_at.isoformat() if row.fetched_at else "")
+        try:
+            from PIL import Image
+            info["size"] = Image.open(io.BytesIO(row.data)).size if row.data else None
+        except Exception:
+            pass
+        if row.data:
+            same = db.query(MarkImage.app_number).filter(func.length(MarkImage.data) == len(row.data),
+                                                         MarkImage.app_number != app_number).all()
+            info["same_as"] = [a for (a,) in same
+                               if (db.get(MarkImage, a).data or b"") == row.data][:20]
+        out[key] = info
+    m = db.get(Mark, app_number)
+    if m is not None:
+        out["has_image"], out["mark_type"], out["tmview_checked"] = m.has_image, m.mark_type, m.tmview_checked
+    return out
+
+
 @app.get("/api/recent")
 def recent(day: str = "", db: Session = Depends(get_db)):
     dates = [d for (d,) in db.query(Mark.publication_date).filter(Mark.publication_date != "")
