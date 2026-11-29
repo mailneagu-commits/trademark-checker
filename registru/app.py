@@ -68,8 +68,10 @@ def _startup():
                   misfire_grace_time=3600, coalesce=True)
     sched.add_job(ingest.scan_reg_unread, "date", id="scan_reg_unread", misfire_grace_time=3600,
                   run_date=_dt2.now(_Z2("Europe/Bucharest")) + _td2(minutes=5))
-    sched.add_job(ingest.scan_errata_images, "date", id="scan_errata_images", misfire_grace_time=3600,
-                  run_date=_dt2.now(_Z2("Europe/Bucharest")) + _td2(minutes=4))
+    # Trecerea prin erate e oprită (29.11.2026): memoria procesului a urcat la ~600 MB după 568/4017
+    # buletine. Progresul rămâne în bază („errata:<url>”); se reia când rulează într-un proces separat.
+    # sched.add_job(ingest.scan_errata_images, "date", id="scan_errata_images", misfire_grace_time=3600,
+    #               run_date=_dt2.now(_Z2("Europe/Bucharest")) + _td2(minutes=4))
     import mailer
     sched.add_job(mailer.keepalive, "cron", day_of_week="mon", hour=9, id="brevo_keepalive")
     # Denumirile mărcilor reînnoite vechi, din TMview — la 20 de minute, în paralel cu încărcarea.
