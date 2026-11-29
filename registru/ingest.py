@@ -1580,6 +1580,7 @@ def scan_errata_images() -> None:
                                 hits.append((owner, crops))
                             page.flush_cache()
                     db = SessionLocal()
+                    fixed_here = []
                     try:
                         for owner, crops in hits:
                             img = db.get(MarkImage, owner)
@@ -1592,8 +1593,9 @@ def scan_errata_images() -> None:
                             m.mark_type = ("Combinată" if m.has_image and m.name else
                                            "Figurativă" if m.has_image else "Verbală")
                             errata_job["fixed"].append(f"{owner} ({src['label']})")
+                            fixed_here.append(owner)
                             print(f"[ERATA] {owner}: logo din erata {src['label']} scos")
-                        db.merge(SourceFile(url=key, kind="errata", status="ok", label=f"{src['label']}: {len(hits)}"))
+                        db.merge(SourceFile(url=key, kind="errata", status="ok", label=f"{src['label']}: {len(fixed_here)} {' '.join(fixed_here)}".strip()))
                         db.commit()
                     finally:
                         db.close()
@@ -1612,9 +1614,17 @@ def scan_errata_images() -> None:
             errata_job["files_done"] += 1
         db = SessionLocal()
         try:
-            fx = errata_job["fixed"]
+            # Totalul din baza de date (contorul din memorie se pierde la repornire).
+            fx, skipped = [], []
+            for lbl, st in db.query(SourceFile.label, SourceFile.status).filter(SourceFile.kind == "errata"):
+                if st == "started":
+                    skipped.append((lbl or "").split(":")[0])
+                fx += re.findall(r"\b[MR]\d{6,10}\b", lbl or "")
+            if not fx:
+                fx = errata_job["fixed"]
             db.merge(SourceFile(url="migration:errata-img-v1", kind="migration", status="ok",
-                                label=f"logo-uri greșite din pagini de erată scoase: {len(fx)} {fx[:40]}"))
+                                label=f"logo-uri greșite din pagini de erată scoase: {len(fx)} {fx[:40]}"
+                                      + (f"; buletine sărite (server căzut): {skipped}" if skipped else "")))
             db.commit()
         finally:
             db.close()
