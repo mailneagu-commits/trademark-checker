@@ -1517,14 +1517,17 @@ def scan_errata_images() -> None:
             return False
 
     def last_app_before(pdf, i):
-        for j in range(i - 1, -1, -1):
+        for j in range(i - 1, max(i - 80, -1), -1):
             pg = pdf.pages[j]
-            clean = pg.filter(lambda o: WATERMARK not in (o.get("fontname") or ""))
-            for box in ((pg.width / 2, 0, pg.width, pg.height), (0, 0, pg.width / 2, pg.height)):
-                found = sorted(clean.crop(box, strict=False).search(RE_APP.pattern, regex=True, case=False),
-                               key=lambda m: m["top"])
-                if found:
-                    return compact_app(found[-1]["groups"][0])
+            try:
+                clean = pg.filter(lambda o: WATERMARK not in (o.get("fontname") or ""))
+                for box in ((pg.width / 2, 0, pg.width, pg.height), (0, 0, pg.width / 2, pg.height)):
+                    found = sorted(clean.crop(box, strict=False).search(RE_APP.pattern, regex=True, case=False),
+                                   key=lambda m: m["top"])
+                    if found:
+                        return compact_app(found[-1]["groups"][0])
+            finally:
+                pg.flush_cache()               # altfel tot PDF-ul rămâne în memorie (serverul cădea)
         return None
 
     try:
@@ -1544,6 +1547,14 @@ def scan_errata_images() -> None:
             while job["running"]:
                 _t.sleep(60)
             errata_job["current"] = src["label"]
+            # Marcat „început” înainte de citire: dacă serverul cade pe acest buletin (memorie), la repornire
+            # e sărit, nu reluat la nesfârșit (29.11.2026: BOPI 21.09.2023 repornea serverul în buclă).
+            db = SessionLocal()
+            try:
+                db.merge(SourceFile(url=key, kind="errata", status="started", label=f"{src['label']}: început"))
+                db.commit()
+            finally:
+                db.close()
             path, hits = None, []
             try:
                 path = _download(src["url"].split("#")[0])
