@@ -418,6 +418,26 @@ def _by_deposit(db, key: str):
         pat.like(f'%"app": "{key}"%'), pat.like(f'%"app":"{key}"%'), pat.like(f'%RO50000{key}"%'))).first()
 
 
+@app.get("/api/expiring-checked")
+def expiring_checked(start: str = "", end: str = "", db: Session = Depends(get_db)):
+    """Mărcile trecute prin verificarea TMview a expiratelor („|exp1”), între două numere de depozit:
+    care au ieșit reînnoite și care au rămas expirate (pentru rapoarte, 30.11.2026)."""
+    from sqlalchemy import String
+    q = db.query(Mark).filter(Mark.tmview_checked.like("%|exp1%"),
+                              Mark.events.cast(String).like("%care urmeaz%expire%"))
+    if start:
+        q = q.filter(Mark.app_number >= start.replace(" ", "").upper())
+    if end:
+        q = q.filter(Mark.app_number <= end.replace(" ", "").upper())
+    out = []
+    for m in q.order_by(Mark.app_number).limit(5000):
+        renewed = any(e.get("bopi") == "TMview" and e.get("chapter") == "Reînnoire" for e in (m.events or []))
+        out.append({"app": m.app_number, "name": m.name or "", "reg": m.reg_number or "",
+                    "holder": m.holder or "", "expiry": m.expiry_date or "", "renewed": renewed,
+                    "no_tmview": "|expx" in (m.tmview_checked or "")})
+    return out
+
+
 @app.get("/api/mark/{app_number}")
 def mark(app_number: str, db: Session = Depends(get_db)):
     key = app_number.replace(" ", "").upper()
