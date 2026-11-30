@@ -2519,10 +2519,31 @@ def _check_expiring_tmview(limit: int = 100) -> bool:
     exp_job.update(running=True, last=datetime.utcnow().isoformat() + "Z")
     # last_ok: o fișă sigur existentă pentru proba „TMview merge?” (FRIENDS DISTRICT), apoi ultima fișă bună.
     fails, run_fails, last_ok = 0, [], "RO50000M202411512"
+    got: Dict[str, Dict] = {}
     try:
-        for app in todo:
+        for idx, app in enumerate(todo):
             if _tmview_paused():
                 break
+            if idx % SKEL_CHUNK == 0:
+                # 30.11.2026: câte 10 fișe pe aceeași sesiune TMview (ca la fișele scheletice), nu o sesiune
+                # nouă pentru fiecare marcă — de 2–3 ori mai repede. Fișa care lipsește din lot se cere singură.
+                db = SessionLocal()
+                try:
+                    ids = [x for x in (_st13_of(mm) for mm in db.query(Mark).filter(
+                        Mark.app_number.in_(todo[idx:idx + SKEL_CHUNK]))) if x]
+                finally:
+                    db.close()
+                got = {}
+                if ids:
+                    try:
+                        r = requests.get(f"{MONITOR_API}/api/tm-detail-batch",
+                                         params={"st13": ",".join(ids), "pause": SKEL_PAUSE},
+                                         timeout=60 * SKEL_CHUNK)
+                        j = r.json() if r.status_code == 200 else None
+                        if isinstance(j, dict) and "error" not in j:
+                            got = j
+                    except Exception as e:
+                        print(f"[EXP] lot fișe: {type(e).__name__}")
             db = SessionLocal()
             try:
                 m = db.get(Mark, app)
@@ -2530,8 +2551,9 @@ def _check_expiring_tmview(limit: int = 100) -> bool:
                 exp_job["current"], exp_job["current_name"] = app, (m.name or "") if m else ""
             finally:
                 db.close()
-            d = None
-            if st13:
+            d = got.get(st13) if st13 else None
+            if st13 and not (isinstance(d, dict) and "error" not in d and d):
+                d = None
                 try:
                     r = requests.get(f"{MONITOR_API}/api/tm-detail", params={"st13": st13}, timeout=60)
                     d = r.json() if r.status_code == 200 else None
@@ -2603,7 +2625,8 @@ def _check_expiring_tmview(limit: int = 100) -> bool:
                 exp_job["done"] += 1
             finally:
                 db.close()
-            _t.sleep(3)
+            if st13 not in got:
+                _t.sleep(3)
     finally:
         exp_job["running"] = False
     return True
@@ -2642,7 +2665,7 @@ def enrich_old(batches: int = 8) -> None:
         if start > OLD_END:
             # Întâi verificarea mărcilor expirate din tabelul „urmează să expire” (o singură trecere),
             # apoi fișele complete — una după alta, nu în paralel.
-            if _check_expiring_tmview(200 if _weekend() else 100):
+            if _check_expiring_tmview(200):       # loturi de 10 fișe pe sesiune (30.11.2026)
                 return
             if _status_phase_pending():
                 return                            # întâi starea cererilor 2010–2021 (enrich_status), apoi fișele
