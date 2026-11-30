@@ -2560,8 +2560,11 @@ def _check_expiring_tmview(limit: int = 100) -> bool:
                 except Exception:
                     d = None
             if not isinstance(d, dict) or "error" in d or not st13:
-                _exp_failed_at[app] = datetime.utcnow()
                 why = (str(d.get("error"))[:60] if isinstance(d, dict) else "fără răspuns") if st13 else "fără ST13"
+                # Conexiune resetată / timeout (TMview, Imperva): reîncercare după o oră, nu după 6 —
+                # în seara de 30.11 toate cele 464 de mărci rămase au căzut așa și verificarea a stat 6 ore.
+                net = "RequestsError" in why or "Timeout" in why
+                _exp_failed_at[app] = datetime.utcnow() - (timedelta(hours=5) if net else timedelta(0))
                 exp_job["fail"][why] = exp_job["fail"].get(why, 0) + 1
                 run_fails.append(app)
                 fails += 1
