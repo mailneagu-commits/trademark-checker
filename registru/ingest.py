@@ -1985,6 +1985,71 @@ def clean_fields() -> None:
         field_job["running"] = False
 
 
+def clean_event_names() -> int:
+    """O singură trecere (01.12.2026, ex. M 2015 06783): în istoricul mărcii (evenimentele din buletine)
+    titularul / mandatarul / denumirea cu litere despărțite se înlocuiesc cu varianta scrisă corect —
+    câmpul principal al mărcii sau aceeași denumire scrisă corect la alte mărci (literele identice)."""
+    from collections import Counter
+    key = "migration:event-names-v1"
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return 0
+        best: Dict[str, Counter] = {}
+        bad = []
+        for a, h, r, nm, ev in db.query(Mark.app_number, Mark.holder, Mark.representative, Mark.name,
+                                        Mark.events).yield_per(2000):
+            for v in (h, r):
+                if v and not _is_spaced_name(v):
+                    best.setdefault(_compact(v), Counter())[v] += 1
+            if any(_is_spaced_name(e.get(f) or "") for e in (ev or []) for f in ("holder", "representative", "name")):
+                bad.append(a)
+    finally:
+        db.close()
+    n, ex = 0, []
+    for i in range(0, len(bad), 300):
+        db = SessionLocal()
+        try:
+            for a in bad[i:i + 300]:
+                m = db.get(Mark, a)
+                main = {"holder": m.holder, "representative": m.representative, "name": m.name}
+                evs, changed = [], False
+                for e in (m.events or []):
+                    e2 = dict(e)
+                    for f in ("holder", "representative", "name"):
+                        v = e.get(f) or ""
+                        if not _is_spaced_name(v):
+                            continue
+                        c = _compact(v)
+                        new = main[f] if main[f] and not _is_spaced_name(main[f]) and _compact(main[f]) == c else ""
+                        if not new and f != "name" and best.get(c):
+                            new = best[c].most_common(1)[0][0]
+                        if new:
+                            e2[f] = new
+                            addr = f + "_address"
+                            if (e2.get(addr) or "").startswith(v):
+                                e2[addr] = new + e2[addr][len(v):]
+                            changed = True
+                    evs.append(e2)
+                if changed:
+                    m.events = evs
+                    n += 1
+                    if len(ex) < 15:
+                        ex.append(a)
+            db.commit()
+        finally:
+            db.close()
+    db = SessionLocal()
+    try:
+        db.merge(SourceFile(url=key, kind="migration", status="ok",
+                            label=f"{date.today():%d.%m.%Y} istoric cu litere despărțite corectat: {n} din {len(bad)} {ex}"))
+        db.commit()
+    finally:
+        db.close()
+    print(f"[MIG] istoric cu litere despărțite: {n} din {len(bad)}")
+    return n
+
+
 spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
 
 
