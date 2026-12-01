@@ -1742,6 +1742,35 @@ def split_name_disclaimers() -> int:
         db.close()
 
 
+# Denumiri corectate manual (verificate de user / la vedere), aplicate o dată la pornire.
+NAME_FIXES = {
+    # 01.12.2026: litere despărțite + text dublat în BOPI; denumirea din TMview
+    "M201406789": "PARTIDUL DREPTĂŢII DEMNITĂŢII SOLIDARITĂŢII NAŢIONALE PDDSN",
+    # 01.12.2026: litere despărțite; TMview are doar „DOCPROCESS”, textul complet e cel din BOPI, refăcut
+    "M200505070": "DOCPROCESS CONNECTING PEOPLE, DOCUMENTS AND PROCESSES",
+}
+
+
+def apply_name_fixes() -> int:
+    key = "migration:name-fixes-v1"
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return 0
+        n = 0
+        for a, nm in NAME_FIXES.items():
+            m = db.get(Mark, a)
+            if m is not None and m.name != nm:
+                m.name, m.name_norm = nm, norm(nm)
+                n += 1
+        db.merge(SourceFile(url=key, kind="migration", status="ok",
+                            label=f"{date.today():%d.%m.%Y} denumiri corectate manual: {n} {list(NAME_FIXES)}"))
+        db.commit()
+        return n
+    finally:
+        db.close()
+
+
 spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
 
 
