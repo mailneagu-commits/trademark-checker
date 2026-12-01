@@ -1816,6 +1816,175 @@ def apply_mark_fixes() -> int:
         db.close()
 
 
+# 01.12.2026: denumirile reale ale mărcilor cu declarația în (540), din tabelul-sumar și indexul de
+# denumiri al buletinului (TMview nu le are). Declarația trece în câmpul ei.
+DISC_NAME_FIXES = {
+    "M200200276": "PLUS TV",                       # BOPI 10/2002 p. 19, 48
+    "M200200654": "RUBINIU",                       # BOPI 09/2002 p. 25, 52
+    "M200201274": "TGI INTERNATIONAL",             # BOPI 09/2002 p. 29, 54
+    "M200202721": "VACANŢE & CĂLĂTORII",           # BOPI 01/2003 p. 22, 44
+    "M200105059": "SALAM DE VARA USCAT SOANCA",    # BOPI 03/2002 p. 43, 61
+    "M200103543": "SNAM SURSELE SICULENI",         # BOPI 07/2002 p. 12, 55
+}
+# Antetul paginilor BOPI 2000–2003 (font fără tabel de caractere), lipit uneori de ultimul câmp al fișei.
+RE_PAGE_JUNK = re.compile(r"\s*!\"#\$%&[’']\"#\(\)\*&\+&,#\(-\$\(\./\)\./&\$%,%\$\(&[’']-?\s*")
+field_job: Dict = {"running": False, "step": "", "colors": 0, "names": 0, "holders": 0, "reps": 0,
+                   "holders_tmview": 0, "holders_left": 0, "reps_left": 0, "examples": []}
+
+
+def clean_fields() -> None:
+    """O singură trecere (01.12.2026, cererea userului): (1) declarația din (540) în locul denumirii,
+    (2) gunoiul din antetul paginii și declarațiile lipite în câmpul „Culori”, (3) titularii și mandatarii
+    cu litere despărțite — înlocuiți cu aceeași denumire scrisă corect la alte mărci (literele identice),
+    apoi, pentru titularii rămași, cu titularul din căutarea TMview (tot la litere identice)."""
+    import time as _t
+    from collections import Counter
+    from sqlalchemy import or_
+    key = "migration:field-clean-v1"
+    if field_job["running"]:
+        return
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return
+    finally:
+        db.close()
+    field_job["running"] = True
+
+    def ex(t):
+        if len(field_job["examples"]) < 40:
+            field_job["examples"].append(t)
+
+    def add_disc(m, d):
+        d = (d or "").strip(" ,.;")
+        if d and d not in (m.disclaimer or ""):
+            m.disclaimer = (m.disclaimer + " " + d).strip() if m.disclaimer else d
+
+    try:
+        # (1) denumirile
+        field_job["step"] = "denumiri"
+        db = SessionLocal()
+        try:
+            for a, nm in DISC_NAME_FIXES.items():
+                m = db.get(Mark, a)
+                if m is None or m.name == nm:
+                    continue
+                add_disc(m, m.name)
+                m.name, m.name_norm = nm, norm(nm)
+                m.events = [dict(e, name=nm) if (e.get("name") or "").startswith(("Alineatul", "Titularul"))
+                            else e for e in (m.events or [])]
+                field_job["names"] += 1
+            db.commit()
+        finally:
+            db.close()
+        # (2) culorile
+        field_job["step"] = "culori"
+        db = SessionLocal()
+        try:
+            for m in db.query(Mark).filter(Mark.colors != "", or_(Mark.colors.like('%!"#$%'),
+                                           Mark.colors.like("%conformitate%"), Mark.colors.like("%Alineatul%"),
+                                           Mark.colors.like("%revendic%"))).all():
+                c = RE_PAGE_JUNK.sub(" ", m.colors).strip()
+                c = re.sub(r"\s+", " ", c)
+                k = re.search(r"\s*(?:[ÎI]n conformitate|Alineatul|Conform|Solicitantul|Titularul)", c)
+                if k and k.start() > 0:
+                    add_disc(m, c[k.start():])
+                    c = c[:k.start()]
+                c = re.sub(r"[\s,;]*,\s*,", ",", c).strip(" ,;.")
+                if c != m.colors:
+                    if len(field_job["examples"]) < 10:
+                        ex(f"{m.app_number} culori: {c}")
+                    m.colors = c
+                    field_job["colors"] += 1
+            db.commit()
+        finally:
+            db.close()
+        # (3) titulari și mandatari, din variantele scrise corect în bază
+        for col, ncol, cnt in (("holder", "holder_norm", "holders"), ("representative", "rep_norm", "reps")):
+            field_job["step"] = col
+            db = SessionLocal()
+            try:
+                best: Dict[str, Counter] = {}
+                bad = []
+                for a, v in db.query(Mark.app_number, getattr(Mark, col)).filter(getattr(Mark, col) != "").yield_per(5000):
+                    if _is_spaced_name(v):
+                        bad.append(a)
+                    else:
+                        best.setdefault(_compact(v), Counter())[v] += 1
+                left = 0
+                for i, a in enumerate(bad):
+                    m = db.get(Mark, a)
+                    old = getattr(m, col)
+                    hit = best.get(_compact(old))
+                    if not hit:
+                        left += 1
+                        continue
+                    new = hit.most_common(1)[0][0]
+                    setattr(m, col, new)
+                    setattr(m, ncol, norm(new))
+                    if col == "holder" and (m.holder_address or "").startswith(old):
+                        m.holder_address = new + m.holder_address[len(old):]
+                    if col == "representative" and (m.representative_address or "").startswith(old):
+                        m.representative_address = new + m.representative_address[len(old):]
+                    m.events = [dict(e, **{col: new}) if e.get(col) == old else e for e in (m.events or [])]
+                    field_job[cnt] += 1
+                    if field_job[cnt] <= 5:
+                        ex(f"{a} {col}: {new}")
+                    if i % 200 == 0:
+                        db.commit()
+                db.commit()
+                field_job["holders_left" if col == "holder" else "reps_left"] = left
+            finally:
+                db.close()
+        # (4) titularii rămași: din căutarea TMview (loturi de 25), doar la litere identice
+        field_job["step"] = "titulari TMview"
+        db = SessionLocal()
+        try:
+            todo = [a for (a, v) in db.query(Mark.app_number, Mark.holder).filter(Mark.holder != "")
+                    .yield_per(5000) if _is_spaced_name(v) and (re.fullmatch(r"M\d{9}", a) or a.isdigit())]
+        finally:
+            db.close()
+        for i in range(0, len(todo), 25):
+            while _tmview_paused():
+                _t.sleep(60)
+            batch = todo[i:i + 25]
+            found = _old_lookup(batch)
+            db = SessionLocal()
+            try:
+                for a in batch:
+                    t = found.get(a) or {}
+                    names = [str(h).strip() for h in _listify(t.get("applicantName")) if str(h).strip()]
+                    new = "; ".join(names)
+                    m = db.get(Mark, a)
+                    if m is None or not new or _is_spaced_name(new):
+                        continue
+                    old = m.holder
+                    if _compact(new) != _compact(old):
+                        continue
+                    m.holder, m.holder_norm = new, norm(new)
+                    if (m.holder_address or "").startswith(old):
+                        m.holder_address = new + m.holder_address[len(old):]
+                    m.events = [dict(e, holder=new) if e.get("holder") == old else e for e in (m.events or [])]
+                    field_job["holders_tmview"] += 1
+                db.commit()
+            finally:
+                db.close()
+            _t.sleep(5)
+        field_job["holders_left"] = max(0, len(todo) - field_job["holders_tmview"])
+        field_job["step"] = "gata"
+        db = SessionLocal()
+        try:
+            db.merge(SourceFile(url=key, kind="migration", status="ok", label=(
+                f"{date.today():%d.%m.%Y} denumiri: {field_job['names']}, culori: {field_job['colors']}, "
+                f"titulari: {field_job['holders']} + TMview {field_job['holders_tmview']} (rămași "
+                f"{field_job['holders_left']}), mandatari: {field_job['reps']} (rămași {field_job['reps_left']})")))
+            db.commit()
+        finally:
+            db.close()
+    finally:
+        field_job["running"] = False
+
+
 spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
 
 
