@@ -2313,7 +2313,7 @@ SKEL_PAUSE = 3.0     # secunde între fișe: mai încet, dar fără blocări Imp
 
 
 # Fișe scheletice cerute de user în afara cozii — completate la prima rulare enrich_old, înaintea restului.
-SKEL_NOW = ["042288"]       # 26.11.2026: EXPERT GSM
+SKEL_NOW = ["042288", "M200300222"]       # 26.11.2026: EXPERT GSM; 01.12.2026: BLACK SEA CASPIAN SEA INITIATIVE
 
 
 def _complete_skels(limit: int = 150, only: Optional[List[str]] = None) -> int:
