@@ -686,6 +686,37 @@ def quality_goods_preview(n: int = 40, kind: str = "", db: Session = Depends(get
     return {"would_change": changed, "fixed_problems": dict(joins), "still_flagged": dict(left), "examples": ex}
 
 
+@app.get("/api/quality-fields")
+def quality_fields(n: int = 30, db: Session = Depends(get_db)):
+    """Probleme în denumire / titular / mandatar / culori (01.12.2026, ex. M 2002 01358): declarația în locul
+    denumirii, litere despărțite, caractere-gunoi din antetul paginii BOPI."""
+    from collections import Counter
+    from ingest import _is_spaced_name
+    disc = re.compile(r"^(?:Alineatul|Solicitantul|Titularul|Conform|Potrivit|Prin |La [îi]nregistrare)|"
+                      r"nu revendic|drept de folosin|drept exclusiv|art\.?\s*\d+\s*alin", re.I)
+    junk = re.compile(r'[!"#$%&()*+]{3,}|\$%&|&\+&|\(\./')
+    tot, ex = Counter(), {}
+    def add(k, a, v):
+        tot[k] += 1
+        if len(ex.setdefault(k, [])) < n:
+            ex[k].append(f"{a}: {(v or '')[:160]}")
+    for a, nm, h, r, c in db.query(Mark.app_number, Mark.name, Mark.holder, Mark.representative,
+                                   Mark.colors).yield_per(5000):
+        if nm and disc.search(nm):
+            add("denumire_declaratie", a, nm)
+        if nm and junk.search(nm):
+            add("denumire_gunoi", a, nm)
+        if h and _is_spaced_name(h):
+            add("titular_litere_despartite", a, h)
+        if r and _is_spaced_name(r):
+            add("mandatar_litere_despartite", a, r)
+        if c and junk.search(c):
+            add("culori_gunoi", a, c)
+        if h and junk.search(h):
+            add("titular_gunoi", a, h)
+    return {"counts": dict(tot), "examples": ex}
+
+
 @app.get("/api/quality-goods")
 def quality_goods(kind: str = "", n: int = 20, db: Session = Depends(get_db)):
     """Listele de produse / servicii cu text stricat din PDF-urile BOPI, pe tipuri și pe ani."""
