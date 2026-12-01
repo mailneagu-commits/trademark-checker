@@ -313,7 +313,7 @@ def _chapter_of(page_text: str) -> Optional[Tuple[str, bool]]:
 _DISC_OPENERS = (r"(?:Prin scrisoarea|Prin adresa|Prin răspunsul|Prin raspunsul|Prin Hot[ăa]r\w*|Solicitantul|Titularul|"
                  r"[ÎI]?n conformitate|Conform\w* (?:cu )?(?:art|adresei|prevederilor)|Potrivit|"
                  r"La data de\s+\d|Cu a\w+ prevederilor|NU S-A R[ĂA]SPUNS|Se fac aplicabile|La depunerea cererii|"
-                 r"Se invoc[ăa] prioritatea|[ÎI]n cazul dumneav)")
+                 r"Se invoc[ăa] prioritatea|[ÎI]n cazul dumneav|La [îi]nregistrare\s+solicitantul|Solicitantul a invocat)")
 RE_DISCLAIMER = re.compile(r"\s+(?=" + _DISC_OPENERS + r")")
 RE_DISC_START = re.compile(r"^" + _DISC_OPENERS)
 

@@ -1706,6 +1706,42 @@ def _compact(s: str) -> str:
     return re.sub(r"[^0-9A-Z]", "", norm(s or "").upper())
 
 
+def split_name_disclaimers() -> int:
+    """O singură trecere (01.12.2026, cererea userului, ex. M 2005 11580): declarațiile lipite de denumire
+    („La înregistrare solicitantul a invocat prevederile art.5 alin.II…”, notificări OSIM etc.) se mută din
+    denumire în câmpul declarațiilor — acolo unde stă și declarația de neinvocare a unui drept exclusiv."""
+    from bopi_parser import split_disclaimer
+    key = "migration:name-disc-v1"
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return 0
+        n, ex = 0, []
+        rows = db.query(Mark.app_number, Mark.name).filter(Mark.name != "").all()
+        for a, name in rows:
+            if len(name or "") < 40:
+                continue
+            nm, disc = split_disclaimer(name)
+            if not disc or nm == name:
+                continue
+            m = db.get(Mark, a)
+            m.name, m.name_norm = nm, norm(nm)
+            if disc not in (m.disclaimer or ""):
+                m.disclaimer = (m.disclaimer + " " + disc).strip() if m.disclaimer else disc
+            n += 1
+            if len(ex) < 20:
+                ex.append(f"{a}: {nm[:60]}")
+            if n % 200 == 0:
+                db.commit()
+        db.merge(SourceFile(url=key, kind="migration", status="ok",
+                            label=f"{date.today():%d.%m.%Y} declarații mutate din denumire: {n} {ex}"))
+        db.commit()
+        print(f"[MIG] declarații mutate din denumire: {n}, ex. {ex}")
+        return n
+    finally:
+        db.close()
+
+
 spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
 
 
@@ -1716,7 +1752,8 @@ def fix_spaced_names() -> int:
     import time as _t
     from sqlalchemy import or_
     from db import IS_PG
-    key = "migration:spaced-names-v1"
+    # v2 (01.12.2026): după mutarea declarațiilor din denumire, a doua trecere pe cele rămase.
+    key = "migration:spaced-names-v2"
     if spaced_job["running"]:
         return 0
     db = SessionLocal()
