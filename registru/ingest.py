@@ -1755,7 +1755,8 @@ def fix_spaced_names() -> int:
     # v2 (01.12.2026): după mutarea declarațiilor din denumire, a doua trecere pe cele rămase.
     # v3: loturile la care TMview n-a răspuns se reîncearcă; se acceptă și denumirea TMview aproape identică
     # (diacritice citite greșit, ex. „P O P U L A R {” = POPULARĂ) sau care o cuprinde pe cea din BOPI.
-    key = "migration:spaced-names-v3"
+    # v4: denumirile pe care lotul de 25 nu le-a adus se caută câte una (ex. M 2005 11580 — singură e găsită).
+    key = "migration:spaced-names-v4"
     if spaced_job["running"]:
         return 0
     db = SessionLocal()
@@ -1782,6 +1783,10 @@ def fix_spaced_names() -> int:
                     break
                 _t.sleep(30)                       # TMview n-a dat nimic pe tot lotul: încă o dată
                 found = _old_lookup(list(batch))
+            for a in batch:
+                if not (found.get(a) or {}).get("tmName"):
+                    _t.sleep(3)
+                    found.update(_old_lookup([a]))
             db = SessionLocal()
             try:
                 for a, old in batch.items():
