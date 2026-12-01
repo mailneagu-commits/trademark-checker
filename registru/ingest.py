@@ -1003,14 +1003,29 @@ goods_job: Dict = {"running": False, "done": 0, "found": 0, "last": None}
 tmview_pause = {"until": datetime.utcnow()}
 
 
+_promon = {"at": None, "running": False}
+
+
+def _promonitor_running() -> bool:
+    """ProMonitor rulează acum monitorizarea zilnică (refresh)? Răspuns ținut 60 s."""
+    now = datetime.utcnow()
+    if _promon["at"] and now - _promon["at"] < timedelta(seconds=60):
+        return _promon["running"]
+    try:
+        r = requests.get(f"{MONITOR_API}/api/monitor/daily/status", timeout=10)
+        _promon["running"] = bool(r.ok and r.json().get("running"))
+    except Exception:
+        _promon["running"] = False
+    _promon["at"] = now
+    return _promon["running"]
+
+
 def _tmview_paused() -> bool:
-    # Fereastra monitorizării zilnice ProMonitor (zile lucrătoare, 15:00–15:30 ora României): TMview
-    # rămâne liber pentru ea — completările ProWatch stau pe loc.
-    from zoneinfo import ZoneInfo
-    ro = datetime.now(ZoneInfo("Europe/Bucharest"))
-    if ro.weekday() < 5 and (15, 0) <= (ro.hour, ro.minute) < (15, 30):
+    # 01.12.2026 (cerere user): în loc de fereastra fixă 15:00–15:30, completările ProWatch stau pe loc
+    # doar cât timp ProMonitor rulează efectiv monitorizarea zilnică (refresh manual sau automat).
+    if datetime.utcnow() < tmview_pause["until"]:
         return True
-    return datetime.utcnow() < tmview_pause["until"]
+    return _promonitor_running()
 
 
 _backlog = {"at": None, "n": 0}
