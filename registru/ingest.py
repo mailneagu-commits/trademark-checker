@@ -1684,6 +1684,94 @@ def fix_stub_links() -> int:
         db.close()
 
 
+_SPACED_TOK = re.compile(r"\S+")
+
+
+def _is_spaced_name(name: str) -> bool:
+    """Denumire citită din BOPI cu literele despărțite (ex. M 2008 04255: „D IN O Z A U R ILO R”):
+    cel puțin 5 bucăți de câte 1–3 caractere la rând, dintre care minim 4 de o singură literă."""
+    run = singles = 0
+    for t in _SPACED_TOK.findall(name or ""):
+        if len(t) <= 3:
+            run += 1
+            singles += len(t) == 1 and t.isalnum()
+            if run >= 5 and singles >= 4:
+                return True
+        else:
+            run = singles = 0
+    return False
+
+
+def _compact(s: str) -> str:
+    return re.sub(r"[^0-9A-Z]", "", norm(s or "").upper())
+
+
+spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
+
+
+def fix_spaced_names() -> int:
+    """O singură trecere (01.12.2026, cererea userului): denumirile cu litere despărțite se înlocuiesc cu
+    denumirea din căutarea TMview (loturi de 25), doar dacă literele sunt aceleași — TMview are spațiile
+    corecte între cuvinte. Celelalte rămân neschimbate și se raportează („kept”)."""
+    import time as _t
+    from sqlalchemy import or_
+    from db import IS_PG
+    key = "migration:spaced-names-v1"
+    if spaced_job["running"]:
+        return 0
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return 0
+        q = db.query(Mark.app_number, Mark.name).filter(Mark.name != "")
+        if IS_PG:
+            q = q.filter(Mark.name.op("~")(r"(\S{1,3}\s+){4,}\S{1,3}"))
+        todo = [(a, n) for a, n in q.all() if _is_spaced_name(n)
+                and (re.fullmatch(r"M\d{9}", a) or a.isdigit())]
+    finally:
+        db.close()
+    spaced_job.update(running=True, candidates=len(todo), checked=0, fixed=0, kept=[], examples=[])
+    print(f"[SPACED] denumiri cu litere despărțite: {len(todo)}")
+    try:
+        for i in range(0, len(todo), 25):
+            while _tmview_paused():
+                _t.sleep(60)
+            batch = dict(todo[i:i + 25])
+            found = _old_lookup(list(batch))
+            db = SessionLocal()
+            try:
+                for a, old in batch.items():
+                    spaced_job["checked"] += 1
+                    hit = found.get(a) or {}
+                    new = re.sub(r"\s+", " ", (hit.get("tmName") or "")).strip()
+                    m = db.get(Mark, a)
+                    if m is None:
+                        continue
+                    if new and not _is_spaced_name(new) and _compact(new) == _compact(old):
+                        m.name, m.name_norm = new, norm(new)
+                        spaced_job["fixed"] += 1
+                        if len(spaced_job["examples"]) < 30:
+                            spaced_job["examples"].append(f"{a}: {new}")
+                    elif len(spaced_job["kept"]) < 200:
+                        spaced_job["kept"].append(f"{a}: {old} | TMview: {new or '-'}")
+                db.commit()
+            finally:
+                db.close()
+            _t.sleep(5)
+        db = SessionLocal()
+        try:
+            db.merge(SourceFile(url=key, kind="migration", status="ok",
+                                label=f"{date.today():%d.%m.%Y} denumiri cu litere despărțite: {spaced_job['candidates']}, "
+                                      f"corectate din TMview: {spaced_job['fixed']}, rămase: "
+                                      f"{spaced_job['candidates'] - spaced_job['fixed']} {spaced_job['examples'][:10]}"))
+            db.commit()
+        finally:
+            db.close()
+        return spaced_job["fixed"]
+    finally:
+        spaced_job["running"] = False
+
+
 def clean_no_rep() -> int:
     """O singură dată: mandatarul „NEDESEMNAT” preluat din TMview înainte de 26.11.2026 devine gol."""
     db = SessionLocal()
