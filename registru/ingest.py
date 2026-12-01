@@ -1753,7 +1753,9 @@ def fix_spaced_names() -> int:
     from sqlalchemy import or_
     from db import IS_PG
     # v2 (01.12.2026): după mutarea declarațiilor din denumire, a doua trecere pe cele rămase.
-    key = "migration:spaced-names-v2"
+    # v3: loturile la care TMview n-a răspuns se reîncearcă; se acceptă și denumirea TMview aproape identică
+    # (diacritice citite greșit, ex. „P O P U L A R {” = POPULARĂ) sau care o cuprinde pe cea din BOPI.
+    key = "migration:spaced-names-v3"
     if spaced_job["running"]:
         return 0
     db = SessionLocal()
@@ -1775,6 +1777,11 @@ def fix_spaced_names() -> int:
                 _t.sleep(60)
             batch = dict(todo[i:i + 25])
             found = _old_lookup(list(batch))
+            for _retry in range(2):
+                if any((found.get(a) or {}).get("tmName") for a in batch):
+                    break
+                _t.sleep(30)                       # TMview n-a dat nimic pe tot lotul: încă o dată
+                found = _old_lookup(list(batch))
             db = SessionLocal()
             try:
                 for a, old in batch.items():
@@ -1784,7 +1791,11 @@ def fix_spaced_names() -> int:
                     m = db.get(Mark, a)
                     if m is None:
                         continue
-                    if new and not _is_spaced_name(new) and _compact(new) == _compact(old):
+                    co, cn = _compact(old), _compact(new)
+                    import difflib
+                    close = bool(cn) and (cn == co or (len(co) >= 8 and co in cn) or
+                                          difflib.SequenceMatcher(None, co, cn).ratio() >= 0.85)
+                    if new and not _is_spaced_name(new) and close:
                         m.name, m.name_norm = new, norm(new)
                         spaced_job["fixed"] += 1
                         if len(spaced_job["examples"]) < 30:
