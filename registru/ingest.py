@@ -2564,6 +2564,18 @@ def _check_expiring_tmview(limit: int = 100) -> bool:
                 # Conexiune resetată / timeout (TMview, Imperva): reîncercare după o oră, nu după 6 —
                 # în seara de 30.11 toate cele 464 de mărci rămase au căzut așa și verificarea a stat 6 ore.
                 net = "RequestsError" in why or "Timeout" in why
+                if not st13:
+                    # Fără ST13 nu se poate căuta în TMview niciodată (ex. „R2”, înregistrare amestecată din
+                    # tabelele BOPI, 01.12.2026): închisă ca verificată fără date TMview, altfel ține coada pe loc.
+                    db = SessionLocal()
+                    try:
+                        mm = db.get(Mark, app)
+                        if mm is not None:
+                            mm.tmview_checked = (mm.tmview_checked or "") + "|exp1|expx"
+                            db.commit()
+                            exp_job["no_tmview"] = (exp_job.get("no_tmview") or []) + [app]
+                    finally:
+                        db.close()
                 _exp_failed_at[app] = datetime.utcnow() - (timedelta(hours=5) if net else timedelta(0))
                 exp_job["fail"][why] = exp_job["fail"].get(why, 0) + 1
                 run_fails.append(app)
