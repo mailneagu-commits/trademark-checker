@@ -1771,6 +1771,51 @@ def apply_name_fixes() -> int:
         db.close()
 
 
+# Fișe refăcute manual din buletinul original (câmp → valoare), aplicate o dată la pornire.
+MARK_FIXES = {
+    # 01.12.2026: BOPI 09/2002 p. 186 — în (540) era declarația; denumirea din tabelul-sumar și indexul
+    # de denumiri al aceluiași buletin (p. 31, 54); titularul și mandatarul fără literele despărțite.
+    "M200201358": {
+        "name": "ORPHEE BEINOGLOU INTERNATIONAL FORWARDERS",
+        "disclaimer": "Alineatul 4 din regulamentul de aplicare al Legii 84/1998, solicitantul nu revendică "
+                      "drept de folosinţă exclusivă pentru INTERNATIONAL FORWARDERS S.A. 1014618 / 7.08.2002",
+        "holder": "ORPHEE BEINOGLOU INTERNATIONAL FORWARDERS SA",
+        "holder_address": "ORPHEE BEINOGLOU INTERNATIONAL FORWARDERS SA, Bd. Syggrou & Evrypidou no. 2, "
+                          "KALITHEA GRECIA",
+        "representative": "AGV AGENTIE DE PROPRIETATE INDUSTRIALA SRL",
+        "colors": "maro, galben",
+    },
+}
+
+
+def apply_mark_fixes() -> int:
+    key = "migration:mark-fixes-v1"
+    db = SessionLocal()
+    try:
+        if db.get(SourceFile, key) is not None:
+            return 0
+        n = 0
+        for a, fields in MARK_FIXES.items():
+            m = db.get(Mark, a)
+            if m is None:
+                continue
+            for f, v in fields.items():
+                setattr(m, f, v)
+            m.name_norm, m.holder_norm = norm(m.name), norm(m.holder)
+            if hasattr(m, "rep_norm"):
+                m.rep_norm = norm(m.representative)
+            m.events = [dict(e, name=m.name, holder=m.holder, holder_address=m.holder_address,
+                             representative=m.representative) if e.get("bopi") == "BOPI 09/2002" else e
+                        for e in (m.events or [])] if a == "M200201358" else m.events
+            n += 1
+        db.merge(SourceFile(url=key, kind="migration", status="ok",
+                            label=f"{date.today():%d.%m.%Y} fișe refăcute din buletinul original: {n} {list(MARK_FIXES)}"))
+        db.commit()
+        return n
+    finally:
+        db.close()
+
+
 spaced_job: Dict = {"running": False, "candidates": 0, "checked": 0, "fixed": 0, "kept": [], "examples": []}
 
 

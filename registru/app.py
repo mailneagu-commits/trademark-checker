@@ -75,6 +75,7 @@ def _startup():
     # Întâi declarațiile scoase din denumire, apoi denumirile cu litere despărțite (din TMview).
     def _names_fix():
         ingest.apply_name_fixes()
+        ingest.apply_mark_fixes()
         ingest.split_name_disclaimers()
         ingest.fix_spaced_names()
     sched.add_job(_names_fix, "date", id="fix_spaced_names", misfire_grace_time=3600,
@@ -582,7 +583,7 @@ def public_status(db: Session = Depends(get_db)):
             "first_bulletin": db.query(func.min(SourceFile.bulletin_date)).filter(SourceFile.status == "ok").scalar(),
             "publications": [db.query(func.min(Mark.publication_date)).filter(Mark.publication_date != "").scalar(),
                              db.query(func.max(Mark.publication_date)).scalar()],
-            "renewed_without_original": stubs, "renewed_named_from_tmview": named, "enrich": ingest.enrich_job, "goods": ingest.goods_job, "status_sync": ingest.status_job, "logos_hq": ingest.hq_job, "old_marks": dict(ingest.old_job, skeletons=db.query(func.count(Mark.app_number)).filter(Mark.tmview_checked.like("%|skel%")).scalar() or 0, skeletons_no_detail=db.query(func.count(Mark.app_number)).filter(Mark.tmview_checked.like("%|skx%")).scalar() or 0), "expiring_check": ingest.exp_job, "courts": courts.job, "corrections": {r.url[10:]: r.label for r in db.query(SourceFile).filter(SourceFile.url.in_(["migration:no-rep-v1", "migration:reg-unread-v1", "migration:scan111-v1", "migration:stub-links-v1", "migration:errata-img-v1", "migration:spaced-names-v1", "migration:spaced-names-v2", "migration:spaced-names-v3", "migration:spaced-names-v4", "migration:name-disc-v1", "migration:name-fixes-v1"]))}, "spaced_names": ingest.spaced_job, "scan111": ingest.scan111_job, "errata": dict(ingest.errata_job, fixed=ingest.errata_job["fixed"][:40]), "tmview_pause_until": ingest.tmview_pause["until"].isoformat() + "Z", "mem_mb": _mem_mb(),
+            "renewed_without_original": stubs, "renewed_named_from_tmview": named, "enrich": ingest.enrich_job, "goods": ingest.goods_job, "status_sync": ingest.status_job, "logos_hq": ingest.hq_job, "old_marks": dict(ingest.old_job, skeletons=db.query(func.count(Mark.app_number)).filter(Mark.tmview_checked.like("%|skel%")).scalar() or 0, skeletons_no_detail=db.query(func.count(Mark.app_number)).filter(Mark.tmview_checked.like("%|skx%")).scalar() or 0), "expiring_check": ingest.exp_job, "courts": courts.job, "corrections": {r.url[10:]: r.label for r in db.query(SourceFile).filter(SourceFile.url.in_(["migration:no-rep-v1", "migration:reg-unread-v1", "migration:scan111-v1", "migration:stub-links-v1", "migration:errata-img-v1", "migration:spaced-names-v1", "migration:spaced-names-v2", "migration:spaced-names-v3", "migration:spaced-names-v4", "migration:name-disc-v1", "migration:name-fixes-v1", "migration:mark-fixes-v1"]))}, "spaced_names": ingest.spaced_job, "scan111": ingest.scan111_job, "errata": dict(ingest.errata_job, fixed=ingest.errata_job["fixed"][:40]), "tmview_pause_until": ingest.tmview_pause["until"].isoformat() + "Z", "mem_mb": _mem_mb(),
             "errors": [{"bopi": e.label, "error": (e.error or "")[:160]} for e in
                        db.query(SourceFile).filter(SourceFile.status == "error").limit(10)],
             "changes_applied": dict(db.query(MarkChange.kind, func.count(MarkChange.id))
