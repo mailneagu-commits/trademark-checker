@@ -2636,21 +2636,6 @@ SKEL_PAUSE = 3.0     # secunde între fișe: mai încet, dar fără blocări Imp
 
 
 # Fișe scheletice cerute de user în afara cozii — completate la prima rulare enrich_old, înaintea restului.
-# Pauza fișelor scheletice (01.12.2026, cerere user): 5 min în loc de 15; dacă blocajul revine imediat
-# după o pauză scurtă (sub 10 min de la reluare), următoarea pauză e de 15 min.
-_skel_backoff = {"short_end": None}
-
-
-def _skel_tmview_backoff() -> None:
-    end = _skel_backoff["short_end"]
-    if end and datetime.utcnow() - end < timedelta(minutes=10):
-        _tmview_backoff()                       # 15 min
-        _skel_backoff["short_end"] = None
-    else:
-        _tmview_backoff(5 / 60)
-        _skel_backoff["short_end"] = tmview_pause["until"]
-
-
 SKEL_NOW = ["042288", "M200300222"]       # 26.11.2026: EXPERT GSM; 01.12.2026: BLACK SEA CASPIAN SEA INITIATIVE
 
 
@@ -2722,7 +2707,7 @@ def _complete_skels(limit: int = 150, only: Optional[List[str]] = None) -> int:
                     db.commit()
                 fails += 1
                 if fails >= 3:
-                    _skel_tmview_backoff()
+                    _tmview_backoff()
                     break
                 continue
             fails = 0
