@@ -2493,7 +2493,9 @@ def _span_end(i: int) -> int:
 def _tm_app(key: str) -> str:
     return f"M {key[1:5]} {key[5:]}" if key.startswith("M") else key
 OLD_CURSOR = "cursor:old-marks-v3"
-old_job: Dict = {"running": False, "done": 0, "found": 0, "next": 0, "last": None}
+old_job: Dict = {"running": False, "done": 0, "found": 0, "next": 0, "last": None,
+                 "recent_done": []}       # ultimele 10 fișe scheletice completate (03.12.2026, cerere user)
+SKEL_DONE_SINCE = "2026-11-13"           # importul rapid cu fișe scheletice a pornit pe 13.11.2026
 
 
 def old_filing(exp: str, before: str) -> str:
@@ -2628,7 +2630,11 @@ def _finish_skel(m: Mark, d: Dict, a: str, db) -> None:
     m.events = [dict(e, detail=e["detail"].replace(" · date de bază, fișa completă urmează", ""))
                 if "fișa completă urmează" in (e.get("detail") or "") else e for e in (m.events or [])]
     tc = m.tmview_checked or ""
-    m.tmview_checked = tc.replace("|skel", "|gs3|img").replace("|skx", "|gs3|img").replace("|skn", "|gs3|img")
+    # „|scd”: fișă scheletică completată — se poate număra exact de acum încolo (03.12.2026). Nu „|sk…”
+    # (filtrul %|sk% din _complete_skels ar relua-o), iar marcajul rămâne terminat în „|img”.
+    m.tmview_checked = tc.replace("|skel", "|scd|gs3|img").replace("|skx", "|scd|gs3|img").replace("|skn", "|scd|gs3|img")
+    old_job["recent_done"] = ([{"app": a, "name": m.name or "", "at": datetime.utcnow().isoformat(timespec="seconds") + "Z"}]
+                              + old_job.get("recent_done", []))[:10]
 
 
 SKEL_CHUNK = 10      # fișe per sesiune TMview (/api/tm-detail-batch în aplicația principală)
