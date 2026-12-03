@@ -471,6 +471,30 @@ def needs_auto_run(source: str, day: str) -> bool:
     db = SessionLocal()
     try:
         run = db.query(MonitorRun).filter_by(source=source, bulletin_date=day).first()
+        if run is not None and run.status == "running" and not _job.get("running"):
+            # Rămasă „running” fără nicio rulare în curs în proces: întreruptă (repornire server) —
+            # se reia (03.12.2026: EUIPO 02.12 și WIPO 03.12 rămăseseră blocate, fără reîncercare).
+            return True
         return run is None or run.status not in ("ok", "running")
+    finally:
+        db.close()
+
+
+def mark_interrupted_runs() -> int:
+    """La pornirea serverului nicio rulare nu e în curs: cele rămase „running” au fost întrerupte de
+    repornire. Trec pe „error”, cu mesaj — vizibile în pagină, reluate automat (ziua curentă) sau manual."""
+    db = SessionLocal()
+    try:
+        runs = db.query(MonitorRun).filter_by(status="running").all()
+        for run in runs:
+            run.status = "error"
+            run.message = ("Rulare întreruptă (serverul a repornit în timpul ei) — se reia automat în ziua "
+                           "buletinului; pentru zilele trecute, rulați manual.")
+            run.finished_at = datetime.utcnow()
+        db.commit()
+        if runs:
+            print(f"[DAILY] Rulări întrerupte marcate ca eroare: "
+                  f"{[(r.source, r.bulletin_date) for r in runs]}")
+        return len(runs)
     finally:
         db.close()

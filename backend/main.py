@@ -33,6 +33,11 @@ def _ensure_data_dirs():
 async def lifespan(app: FastAPI):
     _ensure_data_dirs()
     init_db()
+    try:
+        import daily_monitor
+        daily_monitor.mark_interrupted_runs()
+    except Exception as e:
+        print(f"[DAILY] Rulări întrerupte: {type(e).__name__}: {e}")
     start_scheduler()
     yield
     stop_scheduler()
