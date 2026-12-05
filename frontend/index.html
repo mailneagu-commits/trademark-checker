@@ -431,7 +431,10 @@
   .dtable .pmb.done:hover { background:#176b3a; }
   .dtable a.dbtn.open { background:#0a0d31; color:#fff; }
   .dtable a.dbtn.conf.open { background:#c4161c; color:#fff; }
-  .dpager { display:flex; justify-content:flex-end; align-items:center; gap:8px; font-size:.8rem; color:#666; }
+  .dpager { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:.8rem; color:#666; margin:8px 0; flex-wrap:wrap; }
+  .dpager .dmonth { flex:1; text-align:center; color:#0a0d31; }
+  .dpager .dmonth .dm { margin-left:4px; }
+  .dpager button:disabled { visibility:hidden; }
   
   /* ── Aspect protectmark.ro: antet alb, bleumarin #0a0d31, roșu #e31e24, Inter Tight ── */
   body { font-family: Helvetica, "Helvetica Neue", Arial, sans-serif; }
@@ -3998,9 +4001,15 @@ function renderDaily(source) {
   const years = data.years.length
     ? data.years.map(y => `<tr><td>${y.year}</td><td>${y.results} <span class="dm">(${y.days} zile)</span></td><td>${y.conflicts}</td></tr>`).join("")
     : `<tr><td colspan="3" class="dm" style="text-align:center;">No data available in table</td></tr>`;
-  const pages = Math.max(1, Math.ceil(data.runs.length / DAILY_PAGE_SIZE));
+  // Câte o lună pe pagină (cea mai nouă prima)
+  const months = [...new Set(data.runs.map(r => (r.date || "").slice(0, 7)))];
+  const pages = Math.max(1, months.length);
   const pg = Math.min(_dailyPage[source], pages - 1);
-  const runs = data.runs.slice(pg * DAILY_PAGE_SIZE, (pg + 1) * DAILY_PAGE_SIZE);
+  const runs = months.length ? data.runs.filter(r => (r.date || "").startsWith(months[pg])) : [];
+  const MONTHS_RO = ["Ianuarie","Februarie","Martie","Aprilie","Mai","Iunie","Iulie","August","Septembrie","Octombrie","Noiembrie","Decembrie"];
+  const mName = ym => ym ? `${MONTHS_RO[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}` : "";
+  const okRuns = runs.filter(r => r.status === "ok");
+  const mSum = okRuns.length ? ` · ${okRuns.length} ${okRuns.length === 1 ? "zi" : "zile"} · ${okRuns.reduce((a, r) => a + r.results, 0)} mărci · ${okRuns.reduce((a, r) => a + r.conflicts, 0)} conflicte` : "";
   const rows = runs.length ? runs.map(r => {
     // ★N = mărci Protectmark / Cătălin Neagu în buletin (verde ✓ când sunt toate deja monitorizate);
     // clic pe steluță → tabelul cu filtrul Protectmark pornit și mărcile bifate.
@@ -4018,13 +4027,13 @@ function renderDaily(source) {
     const label = { running: "⏳ în curs…", no_bulletin: "fără buletin", error: "❌ eroare" }[r.status] || r.status;
     return `<tr><td>${_dmy(r.date)}</td><td colspan="2" class="dm" title="${escHtml(r.message)}">${label}${r.message ? " — " + escHtml(r.message).slice(0, 200) : ""}</td></tr>`;
   }).join("") : `<tr><td colspan="3" class="dm" style="text-align:center;">Nicio rulare încă — alegeți o dată și apăsați „Pornește monitorizarea”.</td></tr>`;
-  const pager = pages > 1 ? `<div class="dpager">
-      <button class="btn-sm" ${pg === 0 ? "disabled" : ""} onclick="_dailyPage.${source}=${pg - 1};renderDaily('${source}')">Previous</button>
-      <span>${pg + 1} / ${pages}</span>
-      <button class="btn-sm" ${pg >= pages - 1 ? "disabled" : ""} onclick="_dailyPage.${source}=${pg + 1};renderDaily('${source}')">Next</button></div>` : "";
+  const pager = months.length ? `<div class="dpager">
+      <button class="btn-sm" ${pg === 0 ? "disabled" : ""} title="Luna mai nouă" onclick="_dailyPage.${source}=${pg - 1};renderDaily('${source}')">‹ ${pg > 0 ? mName(months[pg - 1]) : ""}</button>
+      <span class="dmonth"><strong>${mName(months[pg])}</strong><span class="dm">${mSum}</span></span>
+      <button class="btn-sm" ${pg >= pages - 1 ? "disabled" : ""} title="Luna mai veche" onclick="_dailyPage.${source}=${pg + 1};renderDaily('${source}')">${pg < pages - 1 ? mName(months[pg + 1]) : ""} ›</button></div>` : "";
   el.innerHTML = `<h3 class="dtitle">${title}</h3>
     <table class="dtable"><thead><tr><th>Year</th><th>Results</th><th>Conflicts</th></tr></thead><tbody>${years}</tbody></table>
-    <table class="dtable"><thead><tr><th>Date</th><th>Results</th><th>Conflicts</th></tr></thead><tbody>${rows}</tbody></table>${pager}`;
+    ${pager}<table class="dtable"><thead><tr><th>Date</th><th>Results</th><th>Conflicts</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 async function loadDailyMinLike() {
