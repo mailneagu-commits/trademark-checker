@@ -62,10 +62,27 @@ def daily_status():
     return daily_monitor.job_status()
 
 
+def _protectmark_by_day(db: Session) -> Dict:
+    """(sursă, zi) → [câte mărci Protectmark are buletinul, câte dintre ele sunt deja monitorizate].
+    Protectmark = reprezentant PROTECTMARK (OSIM) sau Cătălin Neagu (EUIPO); „_” acoperă diacriticele."""
+    from sqlalchemy import and_, or_
+    rep = BulletinMark.representative
+    rows = (db.query(BulletinMark.source, BulletinMark.bulletin_date, BulletinMark.application_number)
+            .filter(or_(rep.ilike("%protect%mark%"), and_(rep.ilike("%neagu%"), rep.ilike("%c_t_lin%")))).all())
+    watched = _watched_numbers(db) if rows else set()
+    out: Dict = {}
+    for src, day, app in rows:
+        v = out.setdefault((src, day), [0, 0])
+        v[0] += 1
+        v[1] += _num_key(app) in watched
+    return out
+
+
 @router.get("/runs")
 def list_runs(db: Session = Depends(get_db)):
     """Rulările pe sursă, cele mai noi primele, plus totalurile pe ani."""
     out: Dict = {}
+    pm = _protectmark_by_day(db)
     for source in ("osim", "euipo", "wipo"):
         runs = (db.query(MonitorRun).filter_by(source=source)
                 .order_by(MonitorRun.bulletin_date.desc()).all())
@@ -80,6 +97,8 @@ def list_runs(db: Session = Depends(get_db)):
             "runs": [{
                 "date": r.bulletin_date, "status": r.status, "results": r.results or 0,
                 "conflicts": r.conflicts or 0, "watch_count": r.watch_count or 0,
+                "pm": pm.get((source, r.bulletin_date), [0, 0])[0],
+                "pm_watched": pm.get((source, r.bulletin_date), [0, 0])[1],
                 "trigger": r.trigger, "message": r.message or "",
                 "finished_at": r.finished_at.isoformat() + "Z" if r.finished_at else None,
             } for r in runs],

@@ -189,6 +189,7 @@ function isPm(r) {
 }
 const picked = new Set();
 let pmOnly = false;
+const PM_START = P.get("pm") === "1";     // deschis din steluța ★ de pe butonul Results
 const canAdd = TYPE === "results";
 
 function updateAddBar() {
@@ -293,7 +294,7 @@ function render() {
       document.getElementById("addbar").classList.add("on");
       try { document.getElementById("addEmail").value = localStorage.getItem("importEmail") || ""; } catch (e) {}
     }
-    render();
+    if (canAdd && PM_START && rows.some(isPm)) togglePm(); else render();
   } catch (e) {
     const root = document.getElementById("root");
     root.className = "state err";
