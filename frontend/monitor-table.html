@@ -49,6 +49,39 @@
   h1, h2, h3 { letter-spacing: -.2px; }
   .card { border-radius: 4px !important; border: 1px solid #e5e5e5; box-shadow: 0 1px 2px rgba(0,0,0,.04) !important; }
   a { color: #e31e24; }
+
+  /* ── Adăugare la monitorizare din buletin ── */
+  .addbar { display:none; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 12px; padding:12px 14px;
+            background:#fff; border:1px solid #e5e5e5; border-left:4px solid #e31e24; border-radius:4px;
+            box-shadow:0 1px 2px rgba(0,0,0,.04); position:sticky; top:0; z-index:3; }
+  .addbar.on { display:flex; }
+  .addbar .lbl { font:600 .72rem/1 "Inter Tight", Helvetica, Arial, sans-serif; text-transform:uppercase; letter-spacing:.5px; color:#6b6d70; }
+  .addbar input[type=email], .addbar select { padding:7px 10px; border:1.5px solid #e0e0e0; border-radius:4px; font-size:.84rem; background:#fff; color:#0a0d31; }
+  .addbar input[type=email] { min-width:230px; }
+  .addbar input:focus, .addbar select:focus { outline:none; border-color:#0a0d31; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; border-radius:999px; border:1.5px solid #0a0d31;
+          background:#fff; color:#0a0d31; font:600 .8rem/1 "Inter Tight", Helvetica, Arial, sans-serif; cursor:pointer; transition:all .15s; }
+  .pill:hover { background:#f1f1f3; }
+  .pill.on { background:#0a0d31; color:#fff; }
+  .pill .n { background:#e31e24; color:#fff; border-radius:999px; padding:2px 7px; font-size:.7rem; }
+  .btn-add { padding:9px 18px; border:0; border-radius:4px; background:#e31e24; color:#fff; cursor:pointer;
+             font:700 .84rem/1 "Inter Tight", Helvetica, Arial, sans-serif; letter-spacing:.2px; transition:background .15s; }
+  .btn-add:hover { background:#b8151b; }
+  .btn-add:disabled { opacity:.45; cursor:not-allowed; }
+  .lnk { background:none; border:0; color:#0a0d31; text-decoration:underline; cursor:pointer; font-size:.78rem; padding:0; }
+  .spacer { flex:1; }
+  .addmsg { flex-basis:100%; font-size:.82rem; display:none; }
+  .addmsg.on { display:block; }
+  .addmsg.ok { color:#1e8449; } .addmsg.bad { color:#c4161c; }
+  .addmsg details { margin-top:4px; color:#555; } .addmsg summary { cursor:pointer; }
+  th.sel, td.sel { width:44px; min-width:44px; text-align:center; cursor:default; }
+  td.sel input, th.sel input { width:17px; height:17px; accent-color:#e31e24; cursor:pointer; }
+  tbody tr.pm td:first-child { box-shadow: inset 4px 0 0 #e31e24; }
+  tbody tr.picked td { background:#fff4f4 !important; }
+  .tag { display:inline-block; margin-top:4px; padding:2px 7px; border-radius:3px; font:700 .64rem/1.2 "Inter Tight", Helvetica, Arial, sans-serif;
+         text-transform:uppercase; letter-spacing:.4px; }
+  .tag.pmk { background:#0a0d31; color:#fff; }
+  .tag.wat { background:#e8f5ec; color:#1e8449; }
 </style>
 </head>
 <body>
@@ -59,6 +92,17 @@
       <div class="sub" id="sub"></div>
     </div>
     <div class="search"><label for="q">Search:</label><input type="search" id="q" autocomplete="off"></div>
+  </div>
+  <div class="addbar" id="addbar">
+    <button class="pill" id="pmBtn" type="button" onclick="togglePm()" title="Arată și bifează doar mărcile depuse prin Protectmark (reprezentant PROTECTMARK sau Cătălin Neagu)">★ Mărcile Protectmark <span class="n" id="pmN">0</span></button>
+    <button class="lnk" type="button" onclick="pickVisible(true)">bifează toate afișate</button>
+    <button class="lnk" type="button" onclick="pickVisible(false)">debifează</button>
+    <span class="spacer"></span>
+    <span class="lbl">Email notificare</span>
+    <input type="email" id="addEmail" placeholder="office@protectmark.ro" autocomplete="email">
+    <select id="addFreq" title="Frecvența notificărilor"><option value="weekly">Săptămânal</option><option value="daily">Zilnic</option><option value="monthly">Lunar</option></select>
+    <button class="btn-add" id="addBtn" type="button" onclick="addPicked()" disabled>＋ Adaugă la monitorizare (0)</button>
+    <div class="addmsg" id="addMsg"></div>
   </div>
   <div class="scroll"><div id="root" class="state">⏳ Se încarcă…</div></div>
 </div>
@@ -115,7 +159,7 @@ const COLS = {
     { h: "442",      key: r => r.publication_date,   cell: r => `<td class="num">${dmy(r.publication_date)}</td>` },
     { h: "541",      key: r => (r.name || "").toLowerCase(), cell: r => `<td class="name">${esc(r.name)}</td>` },
     { h: "731",      key: r => (r.applicant || "").toLowerCase(), cell: r => `<td class="multi">${party(r.applicant, r.applicant_names)}</td>` },
-    { h: "740",      key: r => (r.representative || "").toLowerCase(), cell: r => `<td class="multi">${party(r.representative, r.representative_names)}</td>` },
+    { h: "740",      key: r => (r.representative || "").toLowerCase(), cell: r => `<td class="multi">${party(r.representative, r.representative_names)}${isPm(r) ? '<br><span class="tag pmk">Protectmark</span>' : ""}${r.watched ? ' <span class="tag wat">monitorizată</span>' : ""}</td>` },
     { h: "list_511", key: r => (r.classes || [])[0] || 0, cell: r => `<td class="cls">${cls(r.classes)}</td>` },
   ],
   conflicts: [
@@ -136,23 +180,96 @@ const COLS = {
 
 let rows = [], sortIdx = 0, sortDir = 1;
 
+// ── Mărcile Protectmark: reprezentant PROTECTMARK (OSIM) sau Cătălin Neagu (EUIPO) ──
+const plain = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+function isPm(r) {
+  const t = plain([r.representative, ...(r.representative_names || [])].join(" "));
+  const w = new Set(t.split(/[^A-Z0-9]+/));
+  return /PROTECT\s*MARK/.test(t) || (w.has("NEAGU") && w.has("CATALIN"));
+}
+const picked = new Set();
+let pmOnly = false;
+const canAdd = TYPE === "results";
+
+function updateAddBar() {
+  if (!canAdd) return;
+  document.getElementById("pmN").textContent = rows.filter(isPm).length;
+  document.getElementById("pmBtn").classList.toggle("on", pmOnly);
+  const b = document.getElementById("addBtn");
+  b.disabled = !picked.size;
+  b.textContent = `＋ Adaugă la monitorizare (${picked.size})`;
+}
+function togglePm() {
+  pmOnly = !pmOnly;
+  if (pmOnly) rows.filter(r => isPm(r) && !r.watched && String(r.name || "").trim()).forEach(r => picked.add(r.application_number));
+  render();
+}
+function pickVisible(on) {
+  document.querySelectorAll("td.sel input[data-app]").forEach(c => on ? picked.add(c.dataset.app) : picked.delete(c.dataset.app));
+  render();
+}
+function pickOne(c) { c.checked ? picked.add(c.dataset.app) : picked.delete(c.dataset.app); c.closest("tr").classList.toggle("picked", c.checked); updateAddBar(); }
+
+async function addPicked() {
+  const email = document.getElementById("addEmail").value.trim();
+  const msg = document.getElementById("addMsg"), btn = document.getElementById("addBtn");
+  const say = (cls, html) => { msg.className = "addmsg on " + cls; msg.innerHTML = html; };
+  if (!email.includes("@")) { say("bad", "Completați emailul de notificare."); document.getElementById("addEmail").focus(); return; }
+  try { localStorage.setItem("importEmail", email); } catch (e) {}
+  const apps = [...picked];
+  const allPm = apps.every(a => { const r = rows.find(x => x.application_number === a); return r && isPm(r); });
+  btn.disabled = true; btn.textContent = "⏳ Se adaugă…";
+  try {
+    const r = await fetch("/api/monitor/daily/add-to-watch", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: SOURCE, date: DATE, application_numbers: apps, notification_email: email,
+                             frequency: document.getElementById("addFreq").value,
+                             portfolio: (allPm ? "Protectmark — buletin " : "Buletin ") + { osim: "OSIM", euipo: "EUIPO", wipo: "WIPO" }[SOURCE] }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ("Eroare " + r.status));
+    const addedSet = new Set(d.details.added.concat(d.details.duplicates).map(x => x.app));
+    rows.forEach(x => { if (addedSet.has(x.application_number)) { x.watched = true; picked.delete(x.application_number); } });
+    const list = (t, a) => a.length ? `<details><summary>${t} (${a.length})</summary>${a.map(x => esc(x.app + " " + x.trademark + (x.reason ? " — " + x.reason : ""))).join("<br>")}</details>` : "";
+    say(d.added ? "ok" : "bad", `${d.added ? "✅" : "ℹ️"} ${d.added} ${d.added === 1 ? "marcă adăugată" : "mărci adăugate"} în „Mărci monitorizate”`
+      + (d.duplicates ? ` · ${d.duplicates} erau deja monitorizate` : "") + (d.skipped ? ` · ${d.skipped} sărite` : "")
+      + list("Adăugate", d.details.added) + list("Sărite", d.details.skipped));
+    if (EMBED) parent.postMessage({ mtWatchAdded: d.added }, location.origin);
+  } catch (e) {
+    say("bad", "❌ " + esc(e.message));
+  }
+  render();
+}
+
 function render() {
   const cols = COLS[TYPE];
   const q = document.getElementById("q").value.trim().toLowerCase();
   let list = rows;
+  if (canAdd && pmOnly) list = list.filter(isPm);
   if (q) list = list.filter(r => JSON.stringify([r.application_number, r.name, r.applicant, r.representative,
                                                  r.classes, r.monitor && r.monitor.name, r.monitor && r.monitor.holder,
                                                  r.monitor && r.monitor.portfolio]).toLowerCase().includes(q));
   const k = cols[sortIdx].key;
   list = [...list].sort((a, b) => { const x = k(a), y = k(b); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
-  const head = cols.map((c, i) => `<th data-i="${i}" class="${i === sortIdx ? "sorted" : ""}">${esc(c.h)}<span class="arr">${i === sortIdx ? (sortDir > 0 ? "▲" : "▼") : "⇅"}</span></th>`).join("");
+  const selTh = canAdd ? `<th class="sel" title="Bifează / debifează toate mărcile afișate"><input type="checkbox" id="selAll"></th>` : "";
+  const selTd = r => !canAdd ? "" : r.watched
+    ? `<td class="sel" title="Deja în lista de monitorizare"><span class="tag wat">✓</span></td>`
+    : !String(r.name || "").trim() ? `<td class="sel" title="Marcă figurativă fără denumire — nu poate fi monitorizată după nume" style="color:#bbb;">—</td>`
+    : `<td class="sel"><input type="checkbox" data-app="${esc(r.application_number)}" ${picked.has(r.application_number) ? "checked" : ""} onchange="pickOne(this)"></td>`;
+  const trCls = r => !canAdd ? "" : [isPm(r) ? "pm" : "", picked.has(r.application_number) ? "picked" : ""].join(" ").trim();
+  const head = selTh + cols.map((c, i) => `<th data-i="${i}" class="${i === sortIdx ? "sorted" : ""}">${esc(c.h)}<span class="arr">${i === sortIdx ? (sortDir > 0 ? "▲" : "▼") : "⇅"}</span></th>`).join("");
   const body = list.length
-    ? list.map(r => `<tr>${cols.map(c => c.cell(r)).join("")}</tr>`).join("")
-    : `<tr><td colspan="${cols.length}" style="text-align:center;color:#888;padding:24px;">${rows.length ? "Niciun rezultat pentru căutare." : (TYPE === "conflicts" ? "Niciun conflict în acest buletin." : "Nicio marcă în acest buletin.")}</td></tr>`;
+    ? list.map(r => `<tr class="${trCls(r)}">${selTd(r)}${cols.map(c => c.cell(r)).join("")}</tr>`).join("")
+    : `<tr><td colspan="${cols.length + (canAdd ? 1 : 0)}" style="text-align:center;color:#888;padding:24px;">${rows.length ? "Niciun rezultat pentru căutare." : (TYPE === "conflicts" ? "Niciun conflict în acest buletin." : "Nicio marcă în acest buletin.")}</td></tr>`;
   const root = document.getElementById("root");
   root.className = "";
   root.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-  root.querySelectorAll("th").forEach(th => th.onclick = () => {
+  const all = document.getElementById("selAll");
+  if (all) {
+    const boxes = [...root.querySelectorAll("td.sel input[data-app]")];
+    all.checked = boxes.length > 0 && boxes.every(c => c.checked);
+    all.onchange = () => pickVisible(all.checked);
+  }
+  updateAddBar();
+  root.querySelectorAll("th[data-i]").forEach(th => th.onclick = () => {
     const i = +th.dataset.i;
     sortDir = i === sortIdx ? -sortDir : 1; sortIdx = i; render();
   });
@@ -172,6 +289,10 @@ function render() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || ("Eroare " + r.status));
     rows = TYPE === "conflicts" ? d.conflicts : d.marks;
+    if (canAdd && rows.length) {
+      document.getElementById("addbar").classList.add("on");
+      try { document.getElementById("addEmail").value = localStorage.getItem("importEmail") || ""; } catch (e) {}
+    }
     render();
   } catch (e) {
     const root = document.getElementById("root");

@@ -8,10 +8,11 @@ from datetime import date as date_type
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db import get_db
-from monitor_models import BulletinMark, MonitorConflict, MonitorRun
+from monitor_models import BulletinMark, MonitorConflict, MonitorRun, WatchItem
 
 router = APIRouter(prefix="/api/monitor/daily", tags=["daily-monitor"])
 
@@ -129,9 +130,116 @@ def day_results(source: str, date: str, db: Session = Depends(get_db)):
     rows = (db.query(BulletinMark).filter_by(source=source, bulletin_date=date)
             .order_by(BulletinMark.application_number).all())
     run = db.query(MonitorRun).filter_by(source=source, bulletin_date=date).first()
+    watched = _watched_numbers(db)
+    marks = [_mark_row(source, date, r) for r in rows]
+    for m in marks:
+        m["watched"] = _num_key(m["application_number"]) in watched
     return {"source": source, "date": date, "total": len(rows),
-            "status": run.status if run else None,
-            "marks": [_mark_row(source, date, r) for r in rows]}
+            "status": run.status if run else None, "marks": marks}
+
+
+# ── Mărci din buletin → lista de monitorizare (ex. mărcile depuse prin Protectmark) ──────────
+
+def _num_key(v) -> str:
+    from routes.monitor import _num_key as k
+    return k(v)
+
+
+def _watched_numbers(db: Session) -> set:
+    return {_num_key(a) for (a,) in db.query(WatchItem.application_number)
+            .filter(WatchItem.application_number.isnot(None)) if a}
+
+
+class AddToWatchIn(BaseModel):
+    source:             str
+    date:               str
+    application_numbers: List[str]
+    notification_email: str
+    frequency:          str = "weekly"
+    offices:            List[str] = ["RO", "EM", "WO"]
+    portfolio:          str = ""
+
+
+def _bulletin_logo(source: str, mark: Dict, app: str) -> Optional[bytes]:
+    """Logo-ul mărcii din buletin, pentru lista de monitorizare (comparația vizuală)."""
+    from urllib.parse import parse_qs, urlparse
+    from scrapers import bulletin_store
+    try:
+        saved = bulletin_store.get_image(source, app)
+        if saved:
+            return saved["data"]
+        uri = mark.get("markImageURI") or ""
+        if uri.startswith("http"):
+            import requests
+            r = requests.get(uri, timeout=20)
+            return r.content if r.status_code == 200 and r.content else None
+        if uri.startswith("/api/monitor/bulletin-image"):
+            from routes.monitor import get_bulletin_image
+            q = {k: v[0] for k, v in parse_qs(urlparse(uri).query).items()}
+            resp = get_bulletin_image(q.get("source", source), q.get("app_num", app), q.get("slug"))
+            if getattr(resp, "path", None):
+                with open(resp.path, "rb") as f:
+                    return f.read()
+            return bytes(resp.body) or None
+    except Exception as e:
+        print(f"[DAILY] logo {source} {app}: {type(e).__name__}: {e}")
+    return None
+
+
+@router.post("/add-to-watch")
+def add_to_watch(body: AddToWatchIn, db: Session = Depends(get_db)):
+    """Adaugă la monitorizare mărcile bifate din tabelul „Results” al unui buletin. Mărcile deja
+    monitorizate (același nr. de depozit) și cele figurative fără denumire sunt sărite."""
+    import hashlib
+    import uuid
+    from routes.monitor import _parse_frequency, _parse_offices, DEFAULT_WATCH_OFFICES
+    _check_source(body.source)
+    email = body.notification_email.strip()
+    if "@" not in email:
+        raise HTTPException(400, "Emailul de notificare este obligatoriu.")
+    wanted = {_num_key(a) for a in body.application_numbers if str(a).strip()}
+    if not wanted:
+        raise HTTPException(400, "Nu ați bifat nicio marcă.")
+    rows = [r for r in db.query(BulletinMark).filter_by(source=body.source, bulletin_date=body.date)
+            if _num_key(r.application_number) in wanted]
+    watched = _watched_numbers(db)
+    offices = _parse_offices(",".join(body.offices)) or list(DEFAULT_WATCH_OFFICES)
+    frequency = _parse_frequency(body.frequency)
+    office = {"osim": "OSIM", "euipo": "EUIPO", "wipo": "WIPO"}[body.source]
+    d = body.date.split("-")
+    portfolio = (body.portfolio.strip() or f"Buletin {office}")[:100] + (f" {d[2]}.{d[1]}.{d[0]}" if len(d) == 3 else "")
+
+    added, duplicates, skipped = [], [], []
+    for r in rows:
+        m, key = r.data or {}, _num_key(r.application_number)
+        label = {"app": r.application_number, "trademark": r.trademark_name or ""}
+        if key in watched:
+            duplicates.append(label)
+            continue
+        name = (r.trademark_name or "").strip()
+        classes = [str(c) for c in (r.nice_classes or [])]
+        if not name:
+            skipped.append(dict(label, reason="marcă figurativă fără denumire"))
+            continue
+        if not classes:
+            skipped.append(dict(label, reason="fără clase Nisa"))
+            continue
+        row = _mark_row(body.source, body.date, r)
+        logo = _bulletin_logo(body.source, m, r.application_number)
+        db.add(WatchItem(
+            trademark_name=name, holder_name="; ".join(row["applicant_names"])[:300],
+            nice_classes=classes, offices=offices, notification_email=email, frequency=frequency,
+            reference_image_data=logo, reference_image=f"{uuid.uuid4().hex}.png" if logo else None,
+            image_hash=hashlib.sha256(logo).hexdigest() if logo else None,
+            application_number=r.application_number, filing_date=row["application_date"] or None,
+            publication_date=row["publication_date"] or None,
+            representative_name="; ".join(row["representative_names"])[:300] or None,
+            origin_office=office, portfolio=portfolio, status="Publicată în buletin"))
+        watched.add(key)
+        added.append(label)
+    db.commit()
+    return {"added": len(added), "duplicates": len(duplicates), "skipped": len(skipped),
+            "details": {"added": added, "duplicates": duplicates, "skipped": skipped}}
 
 
 @router.get("/conflicts")

@@ -3974,6 +3974,8 @@ function restoreDailyTable() {
 window.addEventListener("message", e => {
   if (e.origin === location.origin && e.data && e.data.mtHeight)
     document.getElementById("dailyFrame").style.height = Math.min(Math.max(e.data.mtHeight + 20, 300), Math.round(window.innerHeight * 0.85)) + "px";
+  // mărci adăugate la monitorizare din tabelul „Results” al unui buletin → reîmprospătăm lista
+  if (e.origin === location.origin && e.data && e.data.mtWatchAdded && typeof loadWatches === "function") loadWatches();
 });
 
 function renderDaily(source) {
