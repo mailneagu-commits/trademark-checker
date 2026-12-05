@@ -890,13 +890,14 @@
         <div class="form-col"><label>Reprezentant</label><input type="text" id="bulkRep" placeholder="ex. PROTECTMARK"></div>
       </div>
       <div class="form-row" style="margin-bottom:12px;">
-        <div class="form-col"><label>Email notificare *</label><input type="email" id="bulkEmail" placeholder="ex. office@protectmark.ro" style="width:100%;padding:11px 14px;border:2px solid #e0e0e0;border-radius:8px;font-size:1rem;background:#fff;"></div>
+        <div class="form-col"><label>Email notificare</label><input type="email" id="bulkEmail" placeholder="opțional" style="width:100%;padding:11px 14px;border:2px solid #e0e0e0;border-radius:8px;font-size:1rem;background:#fff;"></div>
         <div class="form-col"><label>Frecvență</label>
           <select id="bulkFreq" style="width:100%;padding:11px 14px;border:2px solid #e0e0e0;border-radius:8px;font-size:1rem;background:#fff;"><option value="weekly">Săptămânal</option><option value="daily">Zilnic</option><option value="monthly">Lunar</option></select></div>
       </div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:.84rem;margin-bottom:14px;">
         <label style="display:inline;text-transform:none;"><input type="checkbox" id="bulkValid" checked> mărci valabile</label>
         <label style="display:inline;text-transform:none;"><input type="checkbox" id="bulkPending" checked> cereri în curs</label>
+        <label style="display:inline;text-transform:none;" title="Mărci expirate care încă se pot reînnoi (6 luni după expirare)"><input type="checkbox" id="bulkGrace" checked> în termen de grație</label>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn-export" onclick="bulkImport(true)" id="bulkPreviewBtn">🔍 Previzualizează</button>
@@ -4106,7 +4107,7 @@ function toggleBulkForm() {
   if (!em.value) { try { em.value = localStorage.getItem("importEmail") || ""; } catch(e) {} }
 }
 
-["bulkHolder","bulkRep","bulkValid","bulkPending"].forEach(id => document.addEventListener("DOMContentLoaded", () => {
+["bulkHolder","bulkRep","bulkValid","bulkPending","bulkGrace"].forEach(id => document.addEventListener("DOMContentLoaded", () => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("input", () => { document.getElementById("bulkImportBtn").disabled = true; });
 }));
@@ -4115,6 +4116,7 @@ function bulkExcel() {
   const statuses = [];
   if (document.getElementById("bulkValid").checked) statuses.push("valabile");
   if (document.getElementById("bulkPending").checked) statuses.push("cereri");
+  if (document.getElementById("bulkGrace").checked) statuses.push("gratie");
   const q = new URLSearchParams({
     holder: document.getElementById("bulkHolder").value.trim(),
     representative: document.getElementById("bulkRep").value.trim(),
@@ -4130,6 +4132,7 @@ async function bulkImport(dryRun) {
   const statuses = [];
   if (document.getElementById("bulkValid").checked) statuses.push("valabile");
   if (document.getElementById("bulkPending").checked) statuses.push("cereri");
+  if (document.getElementById("bulkGrace").checked) statuses.push("gratie");
   const body = {
     holder: document.getElementById("bulkHolder").value.trim(),
     representative: document.getElementById("bulkRep").value.trim(),

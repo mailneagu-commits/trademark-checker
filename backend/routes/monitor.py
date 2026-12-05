@@ -1542,7 +1542,8 @@ def import_excel(file: UploadFile = File(...), default_email: str = Form(""), db
 
 PROWATCH_API = os.environ.get("PROWATCH_API", "https://prowatch.protectmark.ro")
 # Stările ProWatch care se monitorizează: mărcile valabile și cererile în curs (nu expirate / respinse).
-PROWATCH_STATUSES = {"valabile": ["Valabile"], "cereri": ["Cerere publicată", "Admisă la înregistrare"]}
+PROWATCH_STATUSES = {"valabile": ["Valabile"], "cereri": ["Cerere publicată", "Admisă la înregistrare"],
+                     "gratie": ["În termen de grație"]}   # expirate, dar încă se pot reînnoi (6 luni)
 PROWATCH_MAX = 3000
 
 
@@ -1616,10 +1617,10 @@ def import_prowatch(body: PartyImportIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "Completați numele titularului și/sau al reprezentantului (minimum 3 caractere).")
     statuses = [s for k in body.statuses for s in PROWATCH_STATUSES.get(k, [])]
     if not statuses:
-        raise HTTPException(400, "Alegeți cel puțin o categorie: mărci valabile și/sau cereri în curs.")
-    email = body.notification_email.strip()
-    if not body.dry_run and "@" not in email:
-        raise HTTPException(400, "Emailul de notificare este obligatoriu.")
+        raise HTTPException(400, "Alegeți cel puțin o categorie: mărci valabile, cereri în curs și/sau în termen de grație.")
+    email = body.notification_email.strip()      # opțional, ca la importul Excel
+    if not body.dry_run and email and "@" not in email:
+        raise HTTPException(400, "Emailul de notificare nu este valid.")
 
     found = _prowatch_marks(holder, rep, statuses)
 
