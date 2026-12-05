@@ -154,7 +154,7 @@ class AddToWatchIn(BaseModel):
     source:             str
     date:               str
     application_numbers: List[str]
-    notification_email: str
+    notification_email: str = ""
     frequency:          str = "weekly"
     offices:            List[str] = ["RO", "EM", "WO"]
     portfolio:          str = ""
@@ -194,9 +194,9 @@ def add_to_watch(body: AddToWatchIn, db: Session = Depends(get_db)):
     import uuid
     from routes.monitor import _parse_frequency, _parse_offices, DEFAULT_WATCH_OFFICES
     _check_source(body.source)
-    email = body.notification_email.strip()
-    if "@" not in email:
-        raise HTTPException(400, "Emailul de notificare este obligatoriu.")
+    email = body.notification_email.strip()      # opțional, ca la importul Excel
+    if email and "@" not in email:
+        raise HTTPException(400, "Emailul de notificare nu este valid.")
     wanted = {_num_key(a) for a in body.application_numbers if str(a).strip()}
     if not wanted:
         raise HTTPException(400, "Nu ați bifat nicio marcă.")

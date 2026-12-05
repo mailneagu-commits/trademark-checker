@@ -99,7 +99,7 @@
     <button class="lnk" type="button" onclick="pickVisible(false)">debifează</button>
     <span class="spacer"></span>
     <span class="lbl">Email notificare</span>
-    <input type="email" id="addEmail" placeholder="office@protectmark.ro" autocomplete="email">
+    <input type="email" id="addEmail" placeholder="opțional" autocomplete="email">
     <select id="addFreq" title="Frecvența notificărilor"><option value="weekly">Săptămânal</option><option value="daily">Zilnic</option><option value="monthly">Lunar</option></select>
     <button class="btn-add" id="addBtn" type="button" onclick="addPicked()" disabled>＋ Adaugă la monitorizare (0)</button>
     <div class="addmsg" id="addMsg"></div>
@@ -214,8 +214,8 @@ async function addPicked() {
   const email = document.getElementById("addEmail").value.trim();
   const msg = document.getElementById("addMsg"), btn = document.getElementById("addBtn");
   const say = (cls, html) => { msg.className = "addmsg on " + cls; msg.innerHTML = html; };
-  if (!email.includes("@")) { say("bad", "Completați emailul de notificare."); document.getElementById("addEmail").focus(); return; }
-  try { localStorage.setItem("importEmail", email); } catch (e) {}
+  if (email && !email.includes("@")) { say("bad", "Emailul nu este valid."); document.getElementById("addEmail").focus(); return; }
+  if (email) try { localStorage.setItem("importEmail", email); } catch (e) {}
   const apps = [...picked];
   const allPm = apps.every(a => { const r = rows.find(x => x.application_number === a); return r && isPm(r); });
   btn.disabled = true; btn.textContent = "⏳ Se adaugă…";
