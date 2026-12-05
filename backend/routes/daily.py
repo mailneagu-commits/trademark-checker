@@ -62,13 +62,58 @@ def daily_status():
     return daily_monitor.job_status()
 
 
+_TM_REPS: Dict[str, tuple] = {}
+
+
+def _tmview_reps(source: str) -> Dict[str, List[str]]:
+    """Nr. depozit → reprezentanții din fișa TMview (cache-ul de detalii al buletinelor). Recitit doar
+    când fișierul se schimbă."""
+    import os
+    from scrapers import bulletin_enrich as be
+    if source not in ("osim", "euipo"):
+        return {}
+    path = be._cache_path(source)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    hit = _TM_REPS.get(source)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    prefix = {"osim": "RO50000", "euipo": "EM500000"}[source]
+    out: Dict[str, List[str]] = {}
+    for st13, entry in be._load_cache(source).items():
+        reps = [(r.get("fullName") or r.get("name") or r.get("organizationName") or "").strip()
+                for r in (((entry or {}).get("detail") or {}).get("representatives") or [])]
+        reps = [r for r in dict.fromkeys(reps) if r]
+        if reps and st13.startswith(prefix):
+            out[st13[len(prefix):]] = reps
+    _TM_REPS[source] = (mtime, out)
+    return out
+
+
+def _is_pm(text: str) -> bool:
+    """Protectmark: reprezentant PROTECTMARK sau Cătălin Neagu (fără diacritice, orice ordine)."""
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFD", text or "").encode("ascii", "ignore").decode().upper()
+    words = set(re.split(r"[^A-Z0-9]+", t))
+    return bool(re.search(r"PROTECT\s*MARK", t)) or {"NEAGU", "CATALIN"} <= words
+
+
 def _protectmark_by_day(db: Session) -> Dict:
     """(sursă, zi) → [câte mărci Protectmark are buletinul, câte dintre ele sunt deja monitorizate].
     Protectmark = reprezentant PROTECTMARK (OSIM) sau Cătălin Neagu (EUIPO); „_” acoperă diacriticele."""
     from sqlalchemy import and_, or_
     rep = BulletinMark.representative
-    rows = (db.query(BulletinMark.source, BulletinMark.bulletin_date, BulletinMark.application_number)
-            .filter(or_(rep.ilike("%protect%mark%"), and_(rep.ilike("%neagu%"), rep.ilike("%c_t_lin%")))).all())
+    rows = set(db.query(BulletinMark.source, BulletinMark.bulletin_date, BulletinMark.application_number)
+               .filter(or_(rep.ilike("%protect%mark%"), and_(rep.ilike("%neagu%"), rep.ilike("%c_t_lin%")))).all())
+    # + mărcile fără reprezentant în buletin, dar cu Protectmark în fișa TMview
+    for src in ("osim", "euipo"):
+        apps = [a for a, names in _tmview_reps(src).items() if _is_pm(" ".join(names))]
+        for i in range(0, len(apps), 500):
+            rows |= set(db.query(BulletinMark.source, BulletinMark.bulletin_date, BulletinMark.application_number)
+                        .filter(BulletinMark.source == src, BulletinMark.application_number.in_(apps[i:i + 500])).all())
     watched = _watched_numbers(db) if rows else set()
     out: Dict = {}
     for src, day, app in rows:
@@ -124,8 +169,11 @@ def _representative_block(m: Dict) -> str:
     return "; ".join(r for r in reps if r) or (m.get("representative") or "")
 
 
-def _mark_row(source: str, day: str, row: BulletinMark) -> Dict:
+def _mark_row(source: str, day: str, row: BulletinMark, tm_reps: Optional[List[str]] = None) -> Dict:
     m = row.data or {}
+    if tm_reps and not (m.get("representatives") or m.get("representative") or m.get("representativeAddress")):
+        # BOPI nu trece reprezentantul, dar fișa TMview îl are (ex. N NOIR COFFEE ROASTERS, 27.10.2026)
+        m = dict(m, representatives=[{"name": n} for n in tm_reps])
     return {
         "application_number": row.application_number,
         "image":              m.get("markImageURI") or "",
@@ -150,7 +198,8 @@ def day_results(source: str, date: str, db: Session = Depends(get_db)):
             .order_by(BulletinMark.application_number).all())
     run = db.query(MonitorRun).filter_by(source=source, bulletin_date=date).first()
     watched = _watched_numbers(db)
-    marks = [_mark_row(source, date, r) for r in rows]
+    reps = _tmview_reps(source)
+    marks = [_mark_row(source, date, r, reps.get(r.application_number)) for r in rows]
     for m in marks:
         m["watched"] = _num_key(m["application_number"]) in watched
     return {"source": source, "date": date, "total": len(rows),
@@ -243,7 +292,7 @@ def add_to_watch(body: AddToWatchIn, db: Session = Depends(get_db)):
         if not classes:
             skipped.append(dict(label, reason="fără clase Nisa"))
             continue
-        row = _mark_row(body.source, body.date, r)
+        row = _mark_row(body.source, body.date, r, _tmview_reps(body.source).get(r.application_number))
         logo = _bulletin_logo(body.source, m, r.application_number)
         db.add(WatchItem(
             trademark_name=name, holder_name="; ".join(row["applicant_names"])[:300],
